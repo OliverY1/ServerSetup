@@ -116,7 +116,7 @@ def test_secrets_rejected_on_load(payload: dict) -> None:
 
 def test_all_builtin_profiles_load_cleanly() -> None:
     profiles = list_profiles()
-    assert {"minimal", "web-server", "docker-host"}.issubset(set(profiles))
+    assert {"minimal", "web-server", "docker-host", "hardened-server"}.issubset(set(profiles))
     for name in profiles:
         cfg = load_profile(name)
         assert cfg.version == "1"

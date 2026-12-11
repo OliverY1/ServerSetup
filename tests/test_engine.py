@@ -17,7 +17,17 @@ from serversetup.terminal import TerminalUI
 def test_build_plan_includes_all_enabled_modules(sample_config: ServerConfig) -> None:
     items = build_plan(sample_config, active_ssh_port=22)
     modules_seen = {mod for mod, _, _ in items}
-    assert modules_seen == {"system", "users", "ssh", "firewall", "docker", "updates"}
+    assert modules_seen == {
+        "system",
+        "users",
+        "ssh",
+        "firewall",
+        "fail2ban",
+        "docker",
+        "updates",
+        "monitoring",
+        "backups",
+    }
 
 
 def test_build_plan_filtered_with_only(sample_config: ServerConfig) -> None:

@@ -1,0 +1,21 @@
+# Managed by ServerSetup v{{ serversetup_version | default('0.2.0') }}
+# Conservative Linux kernel & network hardening baseline.
+
+# Protect against SYN flood attacks
+net.ipv4.tcp_syncookies = 1
+
+# Ignore ICMP redirects (prevent MITM route manipulation)
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+
+# Enable reverse path filtering (IP spoofing mitigation)
+net.ipv4.conf.all.rp_filter = 1
+net.ipv4.conf.default.rp_filter = 1
+
+# Restrict kernel pointer and dmesg exposure to unprivileged users
+kernel.kptr_restrict = 2
+kernel.dmesg_restrict = 1

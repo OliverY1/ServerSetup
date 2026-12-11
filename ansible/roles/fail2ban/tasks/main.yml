@@ -1,0 +1,59 @@
+---
+- name: Install fail2ban and python3-systemd
+  ansible.builtin.apt:
+    name:
+      - fail2ban
+      - python3-systemd
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Check if /etc/fail2ban/jail.local exists for backup
+  ansible.builtin.stat:
+    path: /etc/fail2ban/jail.local
+  register: serversetup_f2b_jail_local
+  check_mode: false
+
+- name: Back up existing /etc/fail2ban/jail.local before modification
+  ansible.builtin.copy:
+    src: /etc/fail2ban/jail.local
+    dest: "{{ serversetup_backup_root }}/jail.local.bak"
+    remote_src: true
+    force: false
+    owner: root
+    group: root
+    mode: "0600"
+  when: serversetup_f2b_jail_local.stat.exists | default(false)
+
+- name: Ensure /etc/fail2ban/jail.d directory exists
+  ansible.builtin.file:
+    path: /etc/fail2ban/jail.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy ServerSetup Fail2ban jail drop-in
+  ansible.builtin.template:
+    src: 10-serversetup.local.j2
+    dest: /etc/fail2ban/jail.d/10-serversetup.local
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  notify: Restart fail2ban service
+
+- name: Validate Fail2ban configuration syntax
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/fail2ban-client
+      - -t
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Ensure fail2ban service is enabled and running
+  ansible.builtin.service:
+    name: fail2ban
+    enabled: true
+    state: started
+  when: serversetup_has_systemd | default(true) | bool

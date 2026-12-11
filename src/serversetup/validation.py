@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from serversetup.config import ServerConfig, parse_port_spec
+from serversetup.config import (
+    ServerConfig,
+    is_loopback_listen_host,
+    parse_listen_address,
+    parse_port_spec,
+)
 from serversetup.exceptions import SafetyViolationError
 
 if TYPE_CHECKING:
@@ -148,7 +154,20 @@ def validate_config(
                 "Consider setting 'default_incoming: deny' for stronger protection."
             )
 
-    # 4. Docker security advisories and user references
+    # 4. Fail2ban operational notes
+    if config.fail2ban.enabled and config.fail2ban.enable_sshd_jail:
+        active_ssh_port = (
+            system_info.ssh_inspection.active_ssh_port
+            if system_info and system_info.ssh_inspection
+            else None
+        )
+        monitored_port = config.effective_ssh_port(active_ssh_port)
+        if not config.ssh.enabled:
+            report.notes.append(
+                f"Fail2ban SSH jail will monitor port {monitored_port}/tcp using systemd journald."
+            )
+
+    # 5. Docker security advisories and user references
     if config.docker.enabled and config.docker.docker_users:
         report.warnings.append(
             "Docker group membership grants root-equivalent privileges on the host "
@@ -163,14 +182,53 @@ def validate_config(
                     "it must already exist on the target server."
                 )
 
-    # 5. Updates reboot advisory
+    # 6. Updates reboot advisory
     if config.updates.enabled and config.updates.automatic_reboot:
         report.warnings.append(
             "Automatic reboots after security updates are enabled. This can interrupt "
             "running services without manual intervention."
         )
 
-    # 6. Warn if nothing is enabled
+    # 7. Monitoring exposure check
+    if config.monitoring.enabled and config.monitoring.install_node_exporter:
+        listen_host, _ = parse_listen_address(config.monitoring.node_exporter_listen_address)
+        if not is_loopback_listen_host(listen_host):
+            report.warnings.append(
+                f"Prometheus node_exporter is configured to listen on "
+                f"'{config.monitoring.node_exporter_listen_address}' (non-loopback). "
+                "node_exporter has no built-in authentication; restrict access via firewall "
+                "or reverse proxy, or bind to 127.0.0.1:9100."
+            )
+
+    # 8. Automated backups safety checks
+    if config.backups.enabled:
+        if not config.backups.repository:
+            report.errors.append(
+                "Backups module is enabled, but 'backups.repository' is not configured."
+            )
+        if not config.backups.source_paths:
+            report.errors.append("Backups module is enabled, but 'backups.source_paths' is empty.")
+        if strict_runtime and not Path(config.backups.password_file).is_file():
+            report.warnings.append(
+                f"Backup password file '{config.backups.password_file}' does not exist yet on "
+                "this host. Create it (chmod 600, owned by root) and initialize the Restic "
+                "repository before the scheduled timer runs."
+            )
+        elif not strict_runtime:
+            report.notes.append(
+                f"Backup passphrase must be stored on the server at "
+                f"'{config.backups.password_file}' (mode 0600, root:root); ServerSetup never "
+                "stores backup passphrases in YAML."
+            )
+
+    # 9. System hardening notes
+    if config.system.enabled and config.system.apply_sysctl_hardening:
+        report.notes.append(
+            "Conservative kernel/network sysctl hardening will be deployed to "
+            "/etc/sysctl.d/99-serversetup.conf."
+        )
+
+    # 10. Warn if nothing is enabled
     if not config.enabled_modules():
         report.warnings.append(
             "No configuration modules are enabled. Applying this configuration will make "

@@ -1,0 +1,80 @@
+# Example: Hardened Server with Fail2ban, Monitoring, and Automated Restic Backups
+# Replace the placeholder SSH public key before applying.
+# Before the first backup timer runs, create /etc/serversetup/restic-password (chmod 600)
+# and run: restic -r /var/backups/restic --password-file /etc/serversetup/restic-password init
+version: "1"
+
+system:
+  enabled: true
+  hostname: prod-01
+  timezone: UTC
+  locale: en_US.UTF-8
+  update_package_index: true
+  upgrade_packages: false
+  configure_swap: true
+  swap_size_mb: 2048
+  apply_sysctl_hardening: true
+
+users:
+  - username: opsadmin
+    sudo: true
+    groups:
+      - adm
+    ssh_authorized_keys:
+      - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl opsadmin@example.com"
+
+ssh:
+  enabled: true
+  port: 2222
+  pubkey_authentication: true
+  password_authentication: false
+  permit_root_login: false
+  max_auth_tries: 3
+  x11_forwarding: false
+
+firewall:
+  enabled: true
+  default_incoming: deny
+  default_outgoing: allow
+  allow_ssh: true
+  allow_http: false
+  allow_https: false
+  allowed_ports: []
+
+fail2ban:
+  enabled: true
+  bantime: 1h
+  findtime: 10m
+  maxretry: 5
+  ignore_ips:
+    - 127.0.0.1/8
+    - "::1"
+  enable_sshd_jail: true
+
+docker:
+  enabled: false
+
+updates:
+  enabled: true
+  automatic_security_updates: true
+  automatic_reboot: false
+
+monitoring:
+  enabled: true
+  install_node_exporter: true
+  node_exporter_listen_address: 127.0.0.1:9100
+  journald_max_use: 500M
+  install_cli_tools: true
+
+backups:
+  enabled: true
+  tool: restic
+  source_paths:
+    - /etc
+    - /home
+  repository: /var/backups/restic
+  password_file: /etc/serversetup/restic-password
+  schedule: daily
+  retention_daily: 7
+  retention_weekly: 4
+  retention_monthly: 6

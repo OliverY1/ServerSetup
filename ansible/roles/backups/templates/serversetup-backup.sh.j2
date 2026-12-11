@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Managed by ServerSetup v{{ serversetup_version | default('0.2.0') }}
+# Executes encrypted Restic backups without storing passphrases in YAML.
+set -euo pipefail
+
+export RESTIC_REPOSITORY={{ serversetup_backups.repository | quote }}
+export RESTIC_PASSWORD_FILE={{ serversetup_backups.password_file | quote }}
+
+if [[ ! -f "${RESTIC_PASSWORD_FILE}" ]]; then
+  echo "ERROR: Restic password file '${RESTIC_PASSWORD_FILE}' not found." >&2
+  echo "Create it with 'chmod 600 ${RESTIC_PASSWORD_FILE}' and initialize the repository first." >&2
+  exit 1
+fi
+
+if [[ -f /etc/serversetup/restic.env ]]; then
+  # Optional root-owned (0600) environment file for cloud/S3 backend credentials.
+  # shellcheck disable=SC1091
+  source /etc/serversetup/restic.env
+fi
+
+/usr/bin/restic backup --one-file-system{% for src_path in serversetup_backups.source_paths %} {{ src_path | quote }}{% endfor %}
+
+/usr/bin/restic forget --prune \
+  --keep-daily {{ serversetup_backups.retention_daily }} \
+  --keep-weekly {{ serversetup_backups.retention_weekly }} \
+  --keep-monthly {{ serversetup_backups.retention_monthly }}

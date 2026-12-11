@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import tempfile
@@ -23,6 +24,12 @@ LOCALE_RE = re.compile(r"^[a-z]{2,3}(_[A-Z]{2})?(\.[A-Za-z0-9-]+)?(@[a-zA-Z0-9]+
 TIMEZONE_FALLBACK_RE = re.compile(r"^[A-Za-z0-9_+.-]+(/[A-Za-z0-9_+.-]+)*$")
 SHELL_RE = re.compile(r"^/[a-zA-Z0-9._/-]+$")
 PORT_SPEC_RE = re.compile(r"^(\d{1,5})(?:/(tcp|udp))?$", re.IGNORECASE)
+DURATION_RE = re.compile(r"^\d+[smhdw]?$")
+SIZE_UNIT_RE = re.compile(r"^\d+[KMGTP]?$")
+SAFE_ABS_PATH_RE = re.compile(r"^/[A-Za-z0-9._@+-]+(?:/[A-Za-z0-9._@+-]+)*$")
+BACKUP_URI_SCHEME_RE = re.compile(r"^(sftp|s3|rest|rclone|b2|azure|gs):[^\s;`$()|&<>]+$")
+URI_INLINE_CREDS_RE = re.compile(r"://[^/@\s]+:[^/@\s]+@")
+IPV4_OR_HOST_PORT_RE = re.compile(r"^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+):(\d{1,5})$")
 
 ALLOWED_SSH_KEY_PREFIXES = (
     "ssh-ed25519 ",
@@ -50,6 +57,10 @@ FORBIDDEN_SECRET_KEYS = frozenset(
         "credentials",
         "sudo_password",
         "become_password",
+        "restic_password",
+        "backup_password",
+        "aws_secret_access_key",
+        "s3_secret_key",
     }
 )
 
@@ -72,11 +83,17 @@ def _check_no_secrets(data: Any, path: str = "") -> None:
     elif isinstance(data, list):
         for idx, item in enumerate(data):
             _check_no_secrets(item, f"{path}[{idx}]")
-    elif isinstance(data, str) and PRIVATE_KEY_MARKER_RE.search(data):
-        raise SecretDetectedError(
-            f"Private key material detected at '{path or 'root'}'. "
-            "Only SSH public keys are permitted in configuration files."
-        )
+    elif isinstance(data, str):
+        if PRIVATE_KEY_MARKER_RE.search(data):
+            raise SecretDetectedError(
+                f"Private key material detected at '{path or 'root'}'. "
+                "Only SSH public keys are permitted in configuration files."
+            )
+        if URI_INLINE_CREDS_RE.search(data):
+            raise SecretDetectedError(
+                f"Inline credentials detected in URI at '{path or 'root'}'. "
+                "Store credentials in a root-owned (0600) file on the server instead."
+            )
 
 
 def parse_port_spec(spec: int | str) -> tuple[int, str]:
@@ -103,6 +120,44 @@ def parse_port_spec(spec: int | str) -> tuple[int, str]:
     return port_num, proto
 
 
+def parse_listen_address(value: str) -> tuple[str, int]:
+    """Parse and validate a host:port listen address (IPv4, bracketed IPv6, or localhost)."""
+    cleaned = value.strip()
+    match = IPV4_OR_HOST_PORT_RE.match(cleaned)
+    if not match:
+        raise ValueError(
+            f"Invalid listen address '{value}'. Expected '<host>:<port>' such as "
+            "'127.0.0.1:9100' or '[::1]:9100'."
+        )
+    host, port_str = match.group(1), match.group(2)
+    port = int(port_str)
+    if not 1 <= port <= 65535:
+        raise ValueError(f"Listen port {port} out of valid range (1-65535).")
+    if host.startswith("[") and host.endswith("]"):
+        ipaddress.IPv6Address(host[1:-1])
+    elif host != "localhost":
+        try:
+            ipaddress.IPv4Address(host)
+        except ValueError as exc:
+            raise ValueError(
+                f"Listen host '{host}' must be a valid IPv4 address, bracketed IPv6 address, "
+                "or 'localhost'."
+            ) from exc
+    return host, port
+
+
+def is_loopback_listen_host(host: str) -> bool:
+    """Return True if a listen host string refers strictly to loopback."""
+    stripped = host.strip().lower()
+    if stripped == "localhost":
+        return True
+    raw_ip = stripped[1:-1] if stripped.startswith("[") and stripped.endswith("]") else stripped
+    try:
+        return ipaddress.ip_address(raw_ip).is_loopback
+    except ValueError:
+        return False
+
+
 class SystemConfig(BaseModel):
     """Basic Linux system configuration settings."""
 
@@ -114,14 +169,20 @@ class SystemConfig(BaseModel):
     locale: str | None = None
     update_package_index: bool = True
     upgrade_packages: bool = False
+    configure_swap: bool = False
+    swap_size_mb: int = Field(default=2048, ge=256, le=32768)
+    apply_sysctl_hardening: bool = False
 
     @model_validator(mode="before")
     @classmethod
     def _infer_enabled(cls, data: Any) -> Any:
         if isinstance(data, dict) and "enabled" not in data:
-            has_settings = any(
-                data.get(field) is not None for field in ("hostname", "timezone", "locale")
-            ) or bool(data.get("upgrade_packages"))
+            has_settings = (
+                any(data.get(field) is not None for field in ("hostname", "timezone", "locale"))
+                or bool(data.get("upgrade_packages"))
+                or bool(data.get("configure_swap"))
+                or bool(data.get("apply_sysctl_hardening"))
+            )
             if has_settings:
                 data = dict(data)
                 data["enabled"] = True
@@ -256,6 +317,49 @@ class FirewallConfig(BaseModel):
         return rules
 
 
+class Fail2banConfig(BaseModel):
+    """Fail2ban intrusion prevention settings."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    bantime: str = "1h"
+    findtime: str = "10m"
+    maxretry: int = Field(default=5, ge=1, le=20)
+    ignore_ips: list[str] = Field(default_factory=lambda: ["127.0.0.1/8", "::1"])
+    enable_sshd_jail: bool = True
+
+    @field_validator("bantime", "findtime")
+    @classmethod
+    def _validate_duration(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if not DURATION_RE.match(cleaned):
+            raise ValueError(
+                f"Invalid duration '{value}'. Use seconds or s/m/h/d/w suffix (e.g. '10m', '1h')."
+            )
+        return cleaned
+
+    @field_validator("ignore_ips")
+    @classmethod
+    def _validate_ignore_ips(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            token = raw.strip()
+            if not token:
+                continue
+            try:
+                ipaddress.ip_network(token, strict=False)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid IP address or CIDR '{token}' in fail2ban.ignore_ips."
+                ) from exc
+            if token not in seen:
+                seen.add(token)
+                cleaned.append(token)
+        return cleaned
+
+
 class DockerConfig(BaseModel):
     """Docker Engine and Compose installation settings."""
 
@@ -382,6 +486,105 @@ class UpdatesConfig(BaseModel):
         return data
 
 
+class MonitoringConfig(BaseModel):
+    """Host monitoring, Prometheus node_exporter, and journald retention settings."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    install_node_exporter: bool = True
+    node_exporter_listen_address: str = "127.0.0.1:9100"
+    journald_max_use: str | None = "500M"
+    install_cli_tools: bool = False
+
+    @field_validator("node_exporter_listen_address")
+    @classmethod
+    def _validate_listen_address(cls, value: str) -> str:
+        host, port = parse_listen_address(value)
+        return f"{host}:{port}"
+
+    @field_validator("journald_max_use")
+    @classmethod
+    def _validate_journald_max_use(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().upper()
+        if not cleaned:
+            return None
+        if not SIZE_UNIT_RE.match(cleaned):
+            raise ValueError(
+                f"Invalid journald_max_use '{value}'. Use a size such as '200M' or '1G'."
+            )
+        return cleaned
+
+
+class BackupsConfig(BaseModel):
+    """Automated Restic backup configuration (strictly secret-free)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    tool: Literal["restic"] = "restic"
+    source_paths: list[str] = Field(default_factory=lambda: ["/etc", "/home"])
+    repository: str | None = None
+    password_file: str = "/etc/serversetup/restic-password"  # noqa: S105  # file path, not secret
+    schedule: Literal["daily", "weekly", "hourly"] = "daily"
+    retention_daily: int = Field(default=7, ge=1, le=90)
+    retention_weekly: int = Field(default=4, ge=0, le=52)
+    retention_monthly: int = Field(default=6, ge=0, le=36)
+
+    @field_validator("source_paths")
+    @classmethod
+    def _validate_source_paths(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            path = raw.strip().rstrip("/")
+            if not path:
+                raise ValueError("Do not back up '/' directly; specify directories like '/etc'.")
+            if ".." in path or not SAFE_ABS_PATH_RE.match(path):
+                raise ValueError(
+                    f"Invalid backup source path '{raw}'. Use clean absolute paths without '..'."
+                )
+            if path not in seen:
+                seen.add(path)
+                cleaned.append(path)
+        return cleaned
+
+    @field_validator("repository")
+    @classmethod
+    def _validate_repository(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if URI_INLINE_CREDS_RE.search(cleaned):
+            raise ValueError(
+                "Repository URI must not include inline credentials (user:pass@). "
+                "Store credentials in a root-owned 0600 file on the server."
+            )
+        if ".." in cleaned:
+            raise ValueError("Repository path must not contain '..'.")
+        if SAFE_ABS_PATH_RE.match(cleaned) or BACKUP_URI_SCHEME_RE.match(cleaned):
+            return cleaned
+        raise ValueError(
+            f"Invalid backup repository '{cleaned}'. Provide an absolute local path "
+            "(e.g. '/var/backups/restic') or a Restic URI (e.g. 'sftp:backup@host:/srv/repo')."
+        )
+
+    @field_validator("password_file")
+    @classmethod
+    def _validate_password_file(cls, value: str) -> str:
+        cleaned = value.strip()
+        if ".." in cleaned or not SAFE_ABS_PATH_RE.match(cleaned):
+            raise ValueError(
+                f"Invalid password_file path '{value}'. Use a clean absolute path such as "
+                "'/etc/serversetup/restic-password'."
+            )
+        return cleaned
+
+
 class ServerConfig(BaseModel):
     """Top-level validated ServerSetup configuration."""
 
@@ -391,9 +594,12 @@ class ServerConfig(BaseModel):
     system: SystemConfig = Field(default_factory=SystemConfig)
     ssh: SSHConfig = Field(default_factory=SSHConfig)
     firewall: FirewallConfig = Field(default_factory=FirewallConfig)
+    fail2ban: Fail2banConfig = Field(default_factory=Fail2banConfig)
     docker: DockerConfig = Field(default_factory=DockerConfig)
     users: list[UserSpec] = Field(default_factory=list)
     updates: UpdatesConfig = Field(default_factory=UpdatesConfig)
+    monitoring: MonitoringConfig = Field(default_factory=MonitoringConfig)
+    backups: BackupsConfig = Field(default_factory=BackupsConfig)
 
     def enabled_modules(self) -> list[str]:
         """Return the ordered list of enabled module identifiers."""
@@ -406,10 +612,16 @@ class ServerConfig(BaseModel):
             enabled.append("ssh")
         if self.firewall.enabled:
             enabled.append("firewall")
+        if self.fail2ban.enabled:
+            enabled.append("fail2ban")
         if self.docker.enabled:
             enabled.append("docker")
         if self.updates.enabled and self.updates.automatic_security_updates:
             enabled.append("updates")
+        if self.monitoring.enabled:
+            enabled.append("monitoring")
+        if self.backups.enabled:
+            enabled.append("backups")
         return enabled
 
     def effective_ssh_port(self, active_ssh_port: int | None = None) -> int:
@@ -430,10 +642,13 @@ class ServerConfig(BaseModel):
             "serversetup_users_enabled": bool(self.users),
             "serversetup_ssh_enabled": self.ssh.enabled,
             "serversetup_firewall_enabled": self.firewall.enabled,
+            "serversetup_fail2ban_enabled": self.fail2ban.enabled,
             "serversetup_docker_enabled": self.docker.enabled,
             "serversetup_updates_enabled": (
                 self.updates.enabled and self.updates.automatic_security_updates
             ),
+            "serversetup_monitoring_enabled": self.monitoring.enabled,
+            "serversetup_backups_enabled": self.backups.enabled,
             # System role variables
             "serversetup_system": {
                 "hostname": self.system.hostname or "",
@@ -441,6 +656,9 @@ class ServerConfig(BaseModel):
                 "locale": self.system.locale or "",
                 "update_package_index": self.system.update_package_index,
                 "upgrade_packages": self.system.upgrade_packages,
+                "configure_swap": self.system.configure_swap,
+                "swap_size_mb": self.system.swap_size_mb,
+                "apply_sysctl_hardening": self.system.apply_sysctl_hardening,
             },
             # Users role variables
             "serversetup_groups": all_groups,
@@ -480,6 +698,15 @@ class ServerConfig(BaseModel):
                     active_ssh_port=active_ssh_port,
                 ),
             },
+            # Fail2ban role variables
+            "serversetup_fail2ban": {
+                "bantime": self.fail2ban.bantime,
+                "findtime": self.fail2ban.findtime,
+                "maxretry": self.fail2ban.maxretry,
+                "ignore_ips": self.fail2ban.ignore_ips,
+                "enable_sshd_jail": self.fail2ban.enable_sshd_jail,
+                "ssh_port": ssh_port,
+            },
             # Docker role variables
             "serversetup_docker": {
                 "install_compose_plugin": self.docker.install_compose_plugin,
@@ -494,6 +721,24 @@ class ServerConfig(BaseModel):
                 "autoclean_interval": self.updates.autoclean_interval,
                 "automatic_reboot": self.updates.automatic_reboot,
                 "remove_unused_dependencies": self.updates.remove_unused_dependencies,
+            },
+            # Monitoring role variables
+            "serversetup_monitoring": {
+                "install_node_exporter": self.monitoring.install_node_exporter,
+                "node_exporter_listen_address": self.monitoring.node_exporter_listen_address,
+                "journald_max_use": self.monitoring.journald_max_use or "",
+                "install_cli_tools": self.monitoring.install_cli_tools,
+            },
+            # Backups role variables
+            "serversetup_backups": {
+                "tool": self.backups.tool,
+                "source_paths": self.backups.source_paths,
+                "repository": self.backups.repository or "",
+                "password_file": self.backups.password_file,
+                "schedule": self.backups.schedule,
+                "retention_daily": self.backups.retention_daily,
+                "retention_weekly": self.backups.retention_weekly,
+                "retention_monthly": self.backups.retention_monthly,
             },
         }
 

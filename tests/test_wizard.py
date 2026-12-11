@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from serversetup.config import load_config_file
+from serversetup.config import load_config_file, load_profile
 from serversetup.detector import SSHInspection, SystemInfo
 from serversetup.exceptions import UserCancelledError
 from serversetup.terminal import TerminalUI
@@ -53,7 +53,7 @@ def test_wizard_full_flow_with_back_details_save_and_exit(
     answers = [
         # Starting point: fresh
         "fresh",
-        # Step 1 (system): learn more -> configure
+        # Core 1 (system): learn more -> configure
         "details",
         "configure",
         True,  # change hostname
@@ -62,29 +62,32 @@ def test_wizard_full_flow_with_back_details_save_and_exit(
         False,  # locale
         True,  # apt update
         False,  # apt upgrade
-        # Step 2 (users): go back -> step 1 keep -> step 2 skip
+        True,  # configure optional swap/sysctl hardening
+        False,  # swap
+        True,  # sysctl hardening
+        # Core 2 (users): go back -> Core 1 keep -> Core 2 skip
         "back",
         "keep",
         "skip",
-        # Step 3 (ssh): configure
+        # Core 3 (ssh): configure
         "configure",
         True,  # pubkey auth
         False,  # disable password auth? No
         False,  # permit root login = no
         False,  # change port? No
-        # Step 4 (firewall): configure
+        # Core 4 (firewall): configure
         "configure",
         "deny",  # default incoming
         True,  # allow HTTP
         True,  # allow HTTPS
         False,  # custom ports
-        # Step 5 (docker): skip
-        "skip",
-        # Step 6 (updates): configure
+        # Core 5 (updates): configure
         "configure",
         "1",  # interval days
         True,  # autoremove
         False,  # auto reboot
+        # Optional extras checkbox: select none
+        [],
         # Review loop: preview -> save -> exit
         "preview",
         "save",
@@ -101,6 +104,7 @@ def test_wizard_full_flow_with_back_details_save_and_exit(
 
     saved_cfg = load_config_file(save_file)
     assert saved_cfg.system.hostname == "app-01"
+    assert saved_cfg.system.apply_sysctl_hardening is True
     assert saved_cfg.ssh.enabled is True
     assert saved_cfg.ssh.password_authentication is True
     assert saved_cfg.firewall.enabled is True
@@ -134,8 +138,8 @@ def test_wizard_ssh_lockout_guard_keeps_password_when_no_keys(
         False,  # root login no
         False,  # change port no
         "skip",  # firewall
-        "skip",  # docker
         "skip",  # updates
+        [],  # extras: none
         "exit",  # review exit
     ]
     ui = ScriptedUI(answers)
@@ -180,15 +184,16 @@ def test_wizard_users_docker_and_custom_ports(
         True,  # https
         True,  # custom ports
         "8080/tcp, 51820/udp",
+        # updates: skip
+        "skip",
+        # extras checkbox: pick docker only
+        ["docker"],
         # docker: configure and add deploy user
-        "configure",
         True,  # compose
         True,  # enable service
         True,  # add users to docker group
         ["deploy"],  # checkbox selection
         "",  # no extra users
-        # updates: skip
-        "skip",
         # review: apply -> confirm yes
         "apply",
         True,
@@ -207,3 +212,25 @@ def test_wizard_users_docker_and_custom_ports(
     assert result.config.firewall.allowed_ports == [8080, "51820/udp"]
     assert result.config.docker.enabled is True
     assert result.config.docker.docker_users == ["deploy"]
+    assert result.config.fail2ban.enabled is False
+
+
+def test_wizard_resume_profile_keeps_or_disables_extras(
+    supported_system_root: SystemInfo,
+) -> None:
+    initial = load_profile("hardened-server")
+    answers = [
+        "keep",  # system
+        "skip",  # users
+        "keep",  # ssh
+        "keep",  # firewall
+        "keep",  # updates
+        # Uncheck monitoring, keep fail2ban
+        ["fail2ban"],
+        "keep",  # keep fail2ban settings
+        "exit",
+    ]
+    ui = ScriptedUI(answers)
+    result = ConfigurationWizard(ui, supported_system_root).run(initial_config=initial)
+    assert result.config.fail2ban.enabled is True
+    assert result.config.monitoring.enabled is False

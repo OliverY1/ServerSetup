@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "serversetup"
-version = "0.1.0"
+version = "0.2.1"
 description = "Interactive terminal-based Linux server configuration tool powered by Ansible"
 readme = "README.md"
 license = { text = "MIT" }
@@ -122,7 +122,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["S101", "S105", "S106", "S108"]
+"tests/**/*.py" = ["S101", "S104", "S105", "S106", "S108"]
 
 [tool.coverage.run]
 source = ["serversetup"]

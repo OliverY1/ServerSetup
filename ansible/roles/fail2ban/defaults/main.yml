@@ -1,0 +1,10 @@
+---
+serversetup_fail2ban:
+  bantime: 1h
+  findtime: 10m
+  maxretry: 5
+  ignore_ips:
+    - 127.0.0.1/8
+    - "::1"
+  enable_sshd_jail: true
+  ssh_port: 22

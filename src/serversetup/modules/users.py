@@ -66,6 +66,7 @@ class UsersModule(ConfigModule):
     key = "users"
     title = "Users and Permissions"
     prompt_question = "Would you like to create or configure Linux users?"
+    is_core = True
     short_description = (
         "Create administrative or standard user accounts, configure sudo access, "
         "assign groups, and install SSH public keys safely."
@@ -85,6 +86,45 @@ class UsersModule(ConfigModule):
 
     def disable(self, config: ServerConfig) -> None:
         config.users = []
+
+    def disabled_summary(self) -> str:
+        return "No users managed"
+
+    def summary(
+        self,
+        config: ServerConfig,
+        *,
+        active_ssh_port: int | None = None,
+    ) -> str:
+        return ", ".join(
+            f"{u.username} ({'sudo' if u.sudo else 'standard'}, "
+            f"{len(u.ssh_authorized_keys)} key(s))"
+            for u in config.users
+        )
+
+    def plan_items(
+        self,
+        config: ServerConfig,
+        *,
+        active_ssh_port: int | None = None,
+    ) -> list[tuple[str, str, str]]:
+        items: list[tuple[str, str, str]] = []
+        all_groups = sorted({grp for u in config.users for grp in u.groups})
+        if all_groups:
+            items.append((self.key, "Ensure groups", ", ".join(all_groups)))
+        for user in config.users:
+            perms = "sudo" if user.sudo else "standard"
+            key_mode = (
+                "replace authorized_keys"
+                if user.overwrite_authorized_keys
+                else "append authorized_keys (preserve existing)"
+            )
+            detail = f"{user.username} ({perms}, shell={user.shell}"
+            if user.ssh_authorized_keys:
+                detail += f", {len(user.ssh_authorized_keys)} SSH key(s), {key_mode}"
+            detail += ")"
+            items.append((self.key, "Ensure user account", detail))
+        return items
 
     def configure(
         self,

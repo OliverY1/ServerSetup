@@ -121,3 +121,103 @@
   ansible.builtin.apt:
     upgrade: safe
   when: serversetup_system.upgrade_packages | default(false) | bool
+
+- name: Check active swap devices
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/cat
+      - /proc/swaps
+  register: serversetup_proc_swaps
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: serversetup_system.configure_swap | default(false) | bool
+
+- name: Check if /swapfile already exists
+  ansible.builtin.stat:
+    path: /swapfile
+  register: serversetup_swapfile_stat
+  check_mode: false
+  when: serversetup_system.configure_swap | default(false) | bool
+
+- name: Allocate /swapfile when no swap is active
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/dd
+      - if=/dev/zero
+      - of=/swapfile
+      - bs=1M
+      - "count={{ serversetup_system.swap_size_mb | default(2048) }}"
+  register: serversetup_swapfile_created
+  when:
+    - serversetup_system.configure_swap | default(false) | bool
+    - not ansible_check_mode
+    - not (serversetup_swapfile_stat.stat.exists | default(false))
+    - (serversetup_proc_swaps.stdout_lines | default([]) | length) <= 1
+  changed_when: true
+
+- name: Enforce restrictive permissions on /swapfile
+  ansible.builtin.file:
+    path: /swapfile
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - serversetup_system.configure_swap | default(false) | bool
+    - not ansible_check_mode
+    - (serversetup_swapfile_stat.stat.exists | default(false)) or (serversetup_swapfile_created is changed)
+
+- name: Format newly created /swapfile
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/mkswap
+      - /swapfile
+  when:
+    - serversetup_system.configure_swap | default(false) | bool
+    - not ansible_check_mode
+    - serversetup_swapfile_created is changed
+  changed_when: true
+
+- name: Enable /swapfile immediately on systemd hosts
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/swapon
+      - /swapfile
+  when:
+    - serversetup_system.configure_swap | default(false) | bool
+    - serversetup_has_systemd | default(true) | bool
+    - not ansible_check_mode
+    - (serversetup_proc_swaps.stdout_lines | default([]) | length) <= 1
+  changed_when: true
+
+- name: Persist /swapfile entry in /etc/fstab
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: "^/swapfile\\s+"
+    line: "/swapfile none swap sw 0 0"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  when: serversetup_system.configure_swap | default(false) | bool
+
+- name: Ensure /etc/sysctl.d directory exists
+  ansible.builtin.file:
+    path: /etc/sysctl.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: serversetup_system.apply_sysctl_hardening | default(false) | bool
+
+- name: Deploy conservative kernel/network sysctl hardening drop-in
+  ansible.builtin.template:
+    src: 99-serversetup-sysctl.conf.j2
+    dest: /etc/sysctl.d/99-serversetup.conf
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  notify: Reload sysctl configuration
+  when: serversetup_system.apply_sysctl_hardening | default(false) | bool

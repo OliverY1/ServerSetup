@@ -9,8 +9,11 @@
     serversetup_users_enabled: false
     serversetup_ssh_enabled: false
     serversetup_firewall_enabled: false
+    serversetup_fail2ban_enabled: false
     serversetup_docker_enabled: false
     serversetup_updates_enabled: false
+    serversetup_monitoring_enabled: false
+    serversetup_backups_enabled: false
 
   pre_tasks:
     - name: Verify supported operating system (Debian 12/13 or Ubuntu 22.04/24.04)
@@ -86,6 +89,11 @@
       tags:
         - firewall
 
+    - role: fail2ban
+      when: serversetup_fail2ban_enabled | bool
+      tags:
+        - fail2ban
+
     - role: docker
       when: serversetup_docker_enabled | bool
       tags:
@@ -95,3 +103,13 @@
       when: serversetup_updates_enabled | bool
       tags:
         - updates
+
+    - role: monitoring
+      when: serversetup_monitoring_enabled | bool
+      tags:
+        - monitoring
+
+    - role: backups
+      when: serversetup_backups_enabled | bool
+      tags:
+        - backups

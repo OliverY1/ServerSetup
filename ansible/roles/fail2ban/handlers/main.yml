@@ -1,0 +1,6 @@
+---
+- name: Restart fail2ban service
+  ansible.builtin.service:
+    name: fail2ban
+    state: restarted
+  when: serversetup_has_systemd | default(true) | bool

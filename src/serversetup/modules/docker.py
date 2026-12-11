@@ -29,6 +29,7 @@ class DockerModule(ConfigModule):
     key = "docker"
     title = "Docker"
     prompt_question = "Would you like to install Docker Engine?"
+    is_core = False
     short_description = (
         "Install Docker Engine and Docker Compose from Docker's official signed "
         "APT repository, enable the service, and verify the installation."
@@ -49,6 +50,51 @@ class DockerModule(ConfigModule):
 
     def disable(self, config: ServerConfig) -> None:
         config.docker.enabled = False
+
+    def summary(
+        self,
+        config: ServerConfig,
+        *,
+        active_ssh_port: int | None = None,
+    ) -> str:
+        dk_parts = [
+            f"compose={'yes' if config.docker.install_compose_plugin else 'no'}",
+            f"service={'enabled' if config.docker.enable_service else 'disabled'}",
+        ]
+        if config.docker.docker_users:
+            dk_parts.append(f"users={','.join(config.docker.docker_users)}")
+        return ", ".join(dk_parts)
+
+    def plan_items(
+        self,
+        config: ServerConfig,
+        *,
+        active_ssh_port: int | None = None,
+    ) -> list[tuple[str, str, str]]:
+        pkgs = "docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin"
+        if config.docker.install_compose_plugin:
+            pkgs += ", docker-compose-plugin"
+        items: list[tuple[str, str, str]] = [
+            (
+                self.key,
+                "Configure official Docker repo",
+                "Verify GPG key & configure deb822 repository",
+            ),
+            (self.key, "Install Docker Engine", pkgs),
+        ]
+        if config.docker.enable_service:
+            items.append(
+                (self.key, "Enable Docker service", "systemd docker.service enabled & started")
+            )
+        if config.docker.docker_users:
+            items.append(
+                (
+                    self.key,
+                    "Add users to docker group",
+                    f"{', '.join(config.docker.docker_users)} (root-equivalent privilege)",
+                )
+            )
+        return items
 
     def configure(
         self,

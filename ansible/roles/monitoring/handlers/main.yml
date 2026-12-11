@@ -1,0 +1,12 @@
+---
+- name: Restart prometheus-node-exporter
+  ansible.builtin.service:
+    name: prometheus-node-exporter
+    state: restarted
+  when: serversetup_has_systemd | default(true) | bool
+
+- name: Restart systemd-journald
+  ansible.builtin.service:
+    name: systemd-journald
+    state: restarted
+  when: serversetup_has_systemd | default(true) | bool

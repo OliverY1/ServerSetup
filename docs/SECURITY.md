@@ -36,6 +36,10 @@ ServerSetup configures security-sensitive Linux subsystems. Every layer is desig
 - Existing users are never deleted and existing group memberships are preserved (`append: true`).
 - Existing `~/.ssh/authorized_keys` entries are preserved by default (`overwrite_authorized_keys: false`).
 
+### 7. Monitoring & Backup Secret Isolation
+- Prometheus `node_exporter` binds strictly to `127.0.0.1:9100` by default; non-loopback listen addresses emit an explicit security warning because `node_exporter` provides no built-in authentication.
+- Automated Restic backups never store passphrases or cloud credentials in YAML or generated scripts. Any repository URI containing inline credentials (`user:pass@`) or forbidden keys (`restic_password`, `aws_secret_access_key`) is rejected with `SecretDetectedError`. Passphrases are loaded solely at runtime from a root-owned (`0600`) file on the server.
+
 ## Configuration Backups and Rollback Limitations
 
 Before modifying key configuration files (`/etc/ssh/sshd_config`, `/etc/ufw/user*.rules`, `/etc/default/ufw`, `/etc/apt/apt.conf.d/*`, and existing `authorized_keys`), ServerSetup copies backups into:

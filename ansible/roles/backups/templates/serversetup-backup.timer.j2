@@ -1,0 +1,11 @@
+# Managed by ServerSetup v{{ serversetup_version | default('0.2.0') }}
+[Unit]
+Description=ServerSetup Automated Restic Backup Schedule ({{ serversetup_backups.schedule }})
+
+[Timer]
+OnCalendar={{ serversetup_backups.schedule }}
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

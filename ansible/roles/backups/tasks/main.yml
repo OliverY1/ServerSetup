@@ -1,0 +1,76 @@
+---
+- name: Assert backup repository is configured
+  ansible.builtin.assert:
+    that:
+      - serversetup_backups.repository is defined
+      - serversetup_backups.repository | length > 0
+      - (serversetup_backups.source_paths | default([]) | length) > 0
+    fail_msg: "Backup repository and source_paths must be configured when backups are enabled."
+
+- name: Install restic backup package
+  ansible.builtin.apt:
+    name: restic
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure /etc/serversetup directory exists with restrictive permissions
+  ansible.builtin.file:
+    path: /etc/serversetup
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Ensure local backup repository directory exists when using a local path
+  ansible.builtin.file:
+    path: "{{ serversetup_backups.repository }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: serversetup_backups.repository.startswith('/')
+
+- name: Deploy ServerSetup Restic backup runner script
+  ansible.builtin.template:
+    src: serversetup-backup.sh.j2
+    dest: /usr/local/sbin/serversetup-backup
+    owner: root
+    group: root
+    mode: "0750"
+    backup: true
+
+- name: Validate backup runner script syntax with bash -n
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/bash
+      - -n
+      - /usr/local/sbin/serversetup-backup
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Deploy systemd service unit for automated backups
+  ansible.builtin.template:
+    src: serversetup-backup.service.j2
+    dest: /etc/systemd/system/serversetup-backup.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd and enable backup timer
+
+- name: Deploy systemd timer unit for automated backups
+  ansible.builtin.template:
+    src: serversetup-backup.timer.j2
+    dest: /etc/systemd/system/serversetup-backup.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd and enable backup timer
+
+- name: Ensure serversetup-backup.timer is enabled and active
+  ansible.builtin.systemd:
+    name: serversetup-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: serversetup_has_systemd | default(true) | bool

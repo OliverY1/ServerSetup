@@ -216,6 +216,8 @@ class TerminalUI:
         active_ssh_port: int | None = None,
     ) -> None:
         """Render a clean tabular summary of all configured modules."""
+        from serversetup.modules import get_default_modules
+
         table = Table(
             title="Configuration Review",
             box=box.ROUNDED,
@@ -226,81 +228,15 @@ class TerminalUI:
         table.add_column("Status")
         table.add_column("Summary")
 
-        # System
-        if config.system.enabled:
-            parts = []
-            if config.system.hostname:
-                parts.append(f"hostname={config.system.hostname}")
-            if config.system.timezone:
-                parts.append(f"timezone={config.system.timezone}")
-            if config.system.locale:
-                parts.append(f"locale={config.system.locale}")
-            parts.append(f"apt-update={'yes' if config.system.update_package_index else 'no'}")
-            parts.append(f"apt-upgrade={'yes' if config.system.upgrade_packages else 'no'}")
-            table.add_row("Basic System", "[green]Enabled[/green]", ", ".join(parts))
-        else:
-            table.add_row("Basic System", "[dim]Skipped[/dim]", "No changes")
-
-        # Users
-        if config.users:
-            user_desc = ", ".join(
-                f"{u.username} ({'sudo' if u.sudo else 'standard'}, "
-                f"{len(u.ssh_authorized_keys)} key(s))"
-                for u in config.users
-            )
-            table.add_row("Users & Permissions", "[green]Enabled[/green]", user_desc)
-        else:
-            table.add_row("Users & Permissions", "[dim]Skipped[/dim]", "No users managed")
-
-        # SSH
-        if config.ssh.enabled:
-            pubkey_str = "on" if config.ssh.pubkey_authentication else "off"
-            pw_str = "on" if config.ssh.password_authentication else "off"
-            ssh_desc = (
-                f"port={config.ssh.port}, pubkey={pubkey_str}, "
-                f"password_auth={pw_str}, "
-                f"root_login={config.ssh.permit_root_login_value}"
-            )
-            table.add_row("SSH Security", "[green]Enabled[/green]", ssh_desc)
-        else:
-            table.add_row("SSH Security", "[dim]Skipped[/dim]", "No changes")
-
-        # Firewall
-        if config.firewall.enabled:
-            rules = config.firewall.effective_rules(
-                ssh_port=config.effective_ssh_port(active_ssh_port),
-                active_ssh_port=active_ssh_port,
-            )
-            ports_str = ", ".join(f"{r['port']}/{r['proto']}" for r in rules) or "none"
-            fw_desc = (
-                f"in={config.firewall.default_incoming}, out={config.firewall.default_outgoing}, "
-                f"allow=[{ports_str}]"
-            )
-            table.add_row("Firewall (UFW)", "[green]Enabled[/green]", fw_desc)
-        else:
-            table.add_row("Firewall (UFW)", "[dim]Skipped[/dim]", "No changes")
-
-        # Docker
-        if config.docker.enabled:
-            dk_parts = [
-                f"compose={'yes' if config.docker.install_compose_plugin else 'no'}",
-                f"service={'enabled' if config.docker.enable_service else 'disabled'}",
-            ]
-            if config.docker.docker_users:
-                dk_parts.append(f"users={','.join(config.docker.docker_users)}")
-            table.add_row("Docker", "[green]Enabled[/green]", ", ".join(dk_parts))
-        else:
-            table.add_row("Docker", "[dim]Skipped[/dim]", "No changes")
-
-        # Updates
-        if config.updates.enabled and config.updates.automatic_security_updates:
-            upd_desc = (
-                f"security updates every {config.updates.unattended_upgrade_interval}d, "
-                f"auto-reboot={'yes' if config.updates.automatic_reboot else 'no'}"
-            )
-            table.add_row("Automatic Updates", "[green]Enabled[/green]", upd_desc)
-        else:
-            table.add_row("Automatic Updates", "[dim]Skipped[/dim]", "No changes")
+        for mod in get_default_modules():
+            if mod.is_enabled(config):
+                table.add_row(
+                    mod.title,
+                    "[green]Enabled[/green]",
+                    mod.summary(config, active_ssh_port=active_ssh_port),
+                )
+            else:
+                table.add_row(mod.title, "[dim]Skipped[/dim]", mod.disabled_summary())
 
         self.console.print(table)
 

@@ -1,0 +1,12 @@
+---
+serversetup_backups:
+  tool: restic
+  source_paths:
+    - /etc
+    - /home
+  repository: ""
+  password_file: /etc/serversetup/restic-password
+  schedule: daily
+  retention_daily: 7
+  retention_weekly: 4
+  retention_monthly: 6

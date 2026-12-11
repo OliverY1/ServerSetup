@@ -33,6 +33,9 @@ Configures basic Linux host properties and APT maintenance. If `system` is provi
 | `locale` | `str \| null` | `null` | System locale to generate and set (e.g., `en_US.UTF-8`). Existing locale is preserved when `null`. |
 | `update_package_index` | `bool` | `true` | Refresh APT package indexes (`apt-get update`, cached for 1 hour). |
 | `upgrade_packages` | `bool` | `false` | Run `apt-get` safe upgrade of installed packages. |
+| `configure_swap` | `bool` | `false` | Allocate and format `/swapfile` (`0600`) when no swap is currently active. |
+| `swap_size_mb` | `int` | `2048` | Swapfile size in MiB (`256`–`32768`) when `configure_swap: true`. |
+| `apply_sysctl_hardening` | `bool` | `false` | Deploy conservative kernel/network hardening to `/etc/sysctl.d/99-serversetup.conf`. |
 
 ---
 
@@ -85,6 +88,21 @@ Configures UFW (`ufw`) with mandatory SSH connectivity protection.
 
 ---
 
+### `fail2ban`
+
+Configures Fail2ban intrusion prevention using the `systemd` journal backend (`/etc/fail2ban/jail.d/10-serversetup.local`).
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `enabled` | `bool` | `false` | Enable the `fail2ban` Ansible role. |
+| `bantime` | `str` | `"1h"` | Ban duration (e.g., `"10m"`, `"1h"`, `"24h"`). |
+| `findtime` | `str` | `"10m"` | Observation window for failed login attempts. |
+| `maxretry` | `int` | `5` | Maximum failed attempts before banning (`1`–`20`). |
+| `ignore_ips` | `list[str]` | `["127.0.0.1/8", "::1"]` | Trusted IP addresses or CIDR ranges never banned. |
+| `enable_sshd_jail` | `bool` | `true` | Protect the configured SSH port via the `sshd` jail. |
+
+---
+
 ### `docker`
 
 Installs Docker Engine from Docker's official signed APT repository.
@@ -111,6 +129,38 @@ Installs and configures `unattended-upgrades` for automated OS security patching
 | `autoclean_interval` | `int` | `7` | Interval in days (`0`–`90`) to autoclean cached packages. |
 | `automatic_reboot` | `bool` | `false` | Whether to automatically reboot when required by security patches. Disabled by default to prevent unexpected downtime. |
 | `remove_unused_dependencies` | `bool` | `true` | Remove unused automatically installed dependencies and old kernels. |
+
+---
+
+### `monitoring`
+
+Installs Prometheus `node_exporter`, caps `systemd-journald` disk usage, and optionally installs diagnostic CLI tools.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `enabled` | `bool` | `false` | Enable the `monitoring` Ansible role. |
+| `install_node_exporter` | `bool` | `true` | Install distribution `prometheus-node-exporter`. |
+| `node_exporter_listen_address` | `str` | `"127.0.0.1:9100"` | Listen `host:port`. Non-loopback bindings trigger a security warning. |
+| `journald_max_use` | `str \| null` | `"500M"` | Cap `SystemMaxUse` in `/etc/systemd/journald.conf.d/10-serversetup.conf`. |
+| `install_cli_tools` | `bool` | `false` | Install `htop`, `iotop`, `ncdu`, and `sysstat`. |
+
+---
+
+### `backups`
+
+Configures automated encrypted Restic backups via systemd timer while keeping all secrets out of YAML.
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `enabled` | `bool` | `false` | Enable the `backups` Ansible role. |
+| `tool` | `"restic"` | `"restic"` | Backup backend (Restic in v0.2.0). |
+| `source_paths` | `list[str]` | `["/etc", "/home"]` | Clean absolute directories to back up (`/` directly is disallowed). |
+| `repository` | `str \| null` | `null` | Local absolute path (e.g., `/var/backups/restic`) or Restic URI (`sftp:`, `s3:`, etc.) with **no inline credentials**. |
+| `password_file` | `str` | `"/etc/serversetup/restic-password"` | Path on server to root-owned (`0600`) Restic passphrase file. |
+| `schedule` | `"daily" \| "weekly" \| "hourly"` | `"daily"` | systemd timer schedule (`OnCalendar`). |
+| `retention_daily` | `int` | `7` | Daily snapshots to keep (`1`–`90`). |
+| `retention_weekly` | `int` | `4` | Weekly snapshots to keep (`0`–`52`). |
+| `retention_monthly` | `int` | `6` | Monthly snapshots to keep (`0`–`36`). |
 
 ---
 
@@ -150,11 +200,12 @@ updates:
 
 ## Built-in Profiles
 
-ServerSetup ships three starter profiles in `profiles/` (also bundled inside the installed Python wheel):
+ServerSetup ships four starter profiles in `profiles/` (also bundled inside the installed Python wheel):
 
 - `minimal`: Basic system settings, SSH hardening (preserving password auth until keys are added), UFW allowing SSH, and unattended security updates.
 - `web-server`: Extends `minimal` with HTTP (80) and HTTPS (443) allowed in UFW.
 - `docker-host`: Extends `web-server` with Docker Engine and Docker Compose enabled.
+- `hardened-server`: Production baseline enabling `sysctl` hardening, SSH hardening, UFW, Fail2ban, unattended security updates, and loopback-only Prometheus `node_exporter` + `journald` disk cap.
 
 Export any profile as a starting point:
 

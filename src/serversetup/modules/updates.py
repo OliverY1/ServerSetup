@@ -24,6 +24,7 @@ class UpdatesModule(ConfigModule):
     key = "updates"
     title = "Automatic Security Updates"
     prompt_question = "Would you like to enable automatic security updates?"
+    is_core = True
     short_description = (
         "Install and configure unattended-upgrades to apply OS security patches "
         "automatically while avoiding unexpected reboots."
@@ -43,6 +44,34 @@ class UpdatesModule(ConfigModule):
     def disable(self, config: ServerConfig) -> None:
         config.updates.enabled = False
         config.updates.automatic_security_updates = False
+
+    def summary(
+        self,
+        config: ServerConfig,
+        *,
+        active_ssh_port: int | None = None,
+    ) -> str:
+        return (
+            f"security updates every {config.updates.unattended_upgrade_interval}d, "
+            f"auto-reboot={'yes' if config.updates.automatic_reboot else 'no'}"
+        )
+
+    def plan_items(
+        self,
+        config: ServerConfig,
+        *,
+        active_ssh_port: int | None = None,
+    ) -> list[tuple[str, str, str]]:
+        return [
+            (self.key, "Install unattended-upgrades", "unattended-upgrades, apt-listchanges"),
+            (
+                self.key,
+                "Configure security updates",
+                f"interval={config.updates.unattended_upgrade_interval}d, "
+                f"auto-reboot={'yes' if config.updates.automatic_reboot else 'no'}, "
+                f"autoremove={'yes' if config.updates.remove_unused_dependencies else 'no'}",
+            ),
+        ]
 
     def configure(
         self,

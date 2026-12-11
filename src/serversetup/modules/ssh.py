@@ -26,6 +26,7 @@ class SSHModule(ConfigModule):
     key = "ssh"
     title = "SSH Security"
     prompt_question = "Would you like to configure SSH security?"
+    is_core = True
     short_description = (
         "Harden SSH access using a dedicated drop-in file while validating sshd "
         "configuration before restarting and guarding against accidental lockout."
@@ -45,6 +46,43 @@ class SSHModule(ConfigModule):
 
     def disable(self, config: ServerConfig) -> None:
         config.ssh.enabled = False
+
+    def summary(
+        self,
+        config: ServerConfig,
+        *,
+        active_ssh_port: int | None = None,
+    ) -> str:
+        pubkey_str = "on" if config.ssh.pubkey_authentication else "off"
+        pw_str = "on" if config.ssh.password_authentication else "off"
+        return (
+            f"port={config.ssh.port}, pubkey={pubkey_str}, "
+            f"password_auth={pw_str}, "
+            f"root_login={config.ssh.permit_root_login_value}"
+        )
+
+    def plan_items(
+        self,
+        config: ServerConfig,
+        *,
+        active_ssh_port: int | None = None,
+    ) -> list[tuple[str, str, str]]:
+        pubkey_flag = "yes" if config.ssh.pubkey_authentication else "no"
+        pw_flag = "yes" if config.ssh.password_authentication else "no"
+        return [
+            (
+                self.key,
+                "Backup & deploy drop-in",
+                "/etc/ssh/sshd_config.d/10-serversetup.conf (validated with sshd -t)",
+            ),
+            (
+                self.key,
+                "Enforce SSH policy",
+                f"Port={config.ssh.port}, PubkeyAuth={pubkey_flag}, "
+                f"PasswordAuth={pw_flag}, "
+                f"PermitRootLogin={config.ssh.permit_root_login_value}",
+            ),
+        ]
 
     def configure(
         self,

@@ -31,6 +31,7 @@ class FirewallModule(ConfigModule):
     key = "firewall"
     title = "Firewall (UFW)"
     prompt_question = "Would you like to configure a firewall (UFW)?"
+    is_core = True
     short_description = (
         "Install and enable UFW with a deny-by-default incoming policy while "
         "guaranteeing that SSH access remains allowed before activation."
@@ -49,6 +50,45 @@ class FirewallModule(ConfigModule):
 
     def disable(self, config: ServerConfig) -> None:
         config.firewall.enabled = False
+
+    def summary(
+        self,
+        config: ServerConfig,
+        *,
+        active_ssh_port: int | None = None,
+    ) -> str:
+        rules = config.firewall.effective_rules(
+            ssh_port=config.effective_ssh_port(active_ssh_port),
+            active_ssh_port=active_ssh_port,
+        )
+        ports_str = ", ".join(f"{r['port']}/{r['proto']}" for r in rules) or "none"
+        return (
+            f"in={config.firewall.default_incoming}, out={config.firewall.default_outgoing}, "
+            f"allow=[{ports_str}]"
+        )
+
+    def plan_items(
+        self,
+        config: ServerConfig,
+        *,
+        active_ssh_port: int | None = None,
+    ) -> list[tuple[str, str, str]]:
+        ssh_port = config.effective_ssh_port(active_ssh_port)
+        rules = config.firewall.effective_rules(
+            ssh_port=ssh_port,
+            active_ssh_port=active_ssh_port,
+        )
+        rules_text = ", ".join(f"{r['port']}/{r['proto']}" for r in rules) or "none"
+        return [
+            (self.key, "Install & backup UFW", "ufw package + /etc/ufw backups"),
+            (self.key, "Allow ports BEFORE enable", rules_text),
+            (
+                self.key,
+                "Set default policies & enable",
+                f"incoming={config.firewall.default_incoming}, "
+                f"outgoing={config.firewall.default_outgoing}",
+            ),
+        ]
 
     def configure(
         self,

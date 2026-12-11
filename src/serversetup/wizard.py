@@ -32,7 +32,7 @@ class WizardResult:
 
 
 class ConfigurationWizard:
-    """Guides users through server configuration one question at a time.
+    """Guides users through a 5-step core baseline plus an optional extras picker.
 
     Never performs any system modifications while gathering answers.
     """
@@ -112,7 +112,6 @@ class ConfigurationWizard:
             self.ui.blank_line()
             return cfg
 
-        # Resume from YAML file
         while True:
             path_str = self.ui.ask_text(
                 "Enter path to existing YAML configuration file:",
@@ -129,13 +128,15 @@ class ConfigurationWizard:
                     return ServerConfig()
 
     def _walk_modules(self, config: ServerConfig) -> None:
-        """Step through each module sequentially with Back, Skip, and Learn More support."""
-        idx = 0
-        total = len(self.modules)
+        """Walk core modules sequentially, then offer one optional extras selector."""
+        core_modules = [m for m in self.modules if m.is_core]
+        extra_modules = [m for m in self.modules if not m.is_core]
 
-        while 0 <= idx < total:
-            module = self.modules[idx]
-            self.ui.show_module_header(idx + 1, total, module.title, module.short_description)
+        total_core = len(core_modules)
+        idx = 0
+        while 0 <= idx < total_core:
+            module = core_modules[idx]
+            self.ui.show_module_header(idx + 1, total_core, module.title, module.short_description)
 
             while True:
                 currently_enabled = module.is_enabled(config)
@@ -187,6 +188,57 @@ class ConfigurationWizard:
                     idx += 1
                     self.ui.blank_line()
                     break
+
+        if extra_modules:
+            self._configure_extras(config, extra_modules)
+
+    def _configure_extras(
+        self,
+        config: ServerConfig,
+        extra_modules: list[ConfigModule],
+    ) -> None:
+        """Select and configure optional extra modules via a single checkbox prompt."""
+        self.ui.show_notice_panel(
+            "Optional Extras",
+            "Core server configuration is complete. Select any optional tools you would "
+            "like to configure (leave all unchecked to finish).",
+            style="cyan",
+        )
+        selected_keys = set(
+            self.ui.ask_checkbox(
+                "Select optional modules to configure (Space to toggle, Enter to continue):",
+                choices=[
+                    questionary.Choice(
+                        title=f"{mod.title} — {mod.short_description}",
+                        value=mod.key,
+                        checked=mod.is_enabled(config),
+                    )
+                    for mod in extra_modules
+                ],
+            )
+        )
+        self.ui.blank_line()
+
+        selected_extras = [mod for mod in extra_modules if mod.key in selected_keys]
+        for mod in extra_modules:
+            if mod.key not in selected_keys:
+                mod.disable(config)
+
+        for pos, mod in enumerate(selected_extras, start=1):
+            self.ui.show_module_header(pos, len(selected_extras), mod.title, mod.short_description)
+            if mod.is_enabled(config):
+                action = self.ui.ask_select(
+                    f"'{mod.title}' is already configured. How would you like to proceed?",
+                    choices=[
+                        questionary.Choice("Keep current settings", value="keep"),
+                        questionary.Choice("Edit settings", value="edit"),
+                    ],
+                )
+                if action == "keep":
+                    self.ui.blank_line()
+                    continue
+            mod.configure(config, self.ui, self.system_info)
+            self.ui.blank_line()
 
     def _review_loop(
         self,

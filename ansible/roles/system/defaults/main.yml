@@ -5,3 +5,6 @@ serversetup_system:
   locale: ""
   update_package_index: true
   upgrade_packages: false
+  configure_swap: false
+  swap_size_mb: 2048
+  apply_sysctl_hardening: false

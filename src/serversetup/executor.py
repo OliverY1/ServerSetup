@@ -19,7 +19,14 @@ from serversetup.detector import find_ansible_playbook
 from serversetup.exceptions import ConfigurationError, ExecutionError
 from serversetup.paths import get_ansible_dir
 
-VALID_TAGS = frozenset({"system", "users", "ssh", "firewall", "docker", "updates"})
+
+def get_valid_tags() -> frozenset[str]:
+    """Return valid Ansible role tags derived from registered modules."""
+    from serversetup.modules import get_default_modules
+
+    return frozenset(mod.key for mod in get_default_modules())
+
+
 RECAP_RE = re.compile(
     r"ok=(\d+)\s+changed=(\d+)\s+unreachable=(\d+)\s+failed=(\d+)\s+"
     r"skipped=(\d+)\s+rescued=(\d+)\s+ignored=(\d+)"
@@ -62,14 +69,15 @@ def validate_tags(tags: list[str] | None) -> list[str]:
     """Validate optional module filter tags against allowed ServerSetup roles."""
     if not tags:
         return []
+    valid_tags = get_valid_tags()
     cleaned: list[str] = []
     for raw in tags:
         for token in raw.split(","):
             tag = token.strip().lower()
             if not tag:
                 continue
-            if tag not in VALID_TAGS:
-                allowed = ", ".join(sorted(VALID_TAGS))
+            if tag not in valid_tags:
+                allowed = ", ".join(sorted(valid_tags))
                 raise ConfigurationError(f"Unknown module tag '{tag}'. Valid modules: {allowed}.")
             if tag not in cleaned:
                 cleaned.append(tag)

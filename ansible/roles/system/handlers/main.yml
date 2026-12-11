@@ -1,0 +1,8 @@
+---
+- name: Reload sysctl configuration
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/sysctl
+      - --system
+  changed_when: false
+  when: serversetup_has_systemd | default(true) | bool

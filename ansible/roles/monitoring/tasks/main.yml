@@ -1,0 +1,86 @@
+---
+- name: Install Prometheus node_exporter package
+  ansible.builtin.apt:
+    name: prometheus-node-exporter
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: serversetup_monitoring.install_node_exporter | default(true) | bool
+
+- name: Check existing /etc/default/prometheus-node-exporter for backup
+  ansible.builtin.stat:
+    path: /etc/default/prometheus-node-exporter
+  register: serversetup_node_exp_default
+  check_mode: false
+  when: serversetup_monitoring.install_node_exporter | default(true) | bool
+
+- name: Back up original /etc/default/prometheus-node-exporter
+  ansible.builtin.copy:
+    src: /etc/default/prometheus-node-exporter
+    dest: "{{ serversetup_backup_root }}/prometheus-node-exporter.default.bak"
+    remote_src: true
+    force: false
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - serversetup_monitoring.install_node_exporter | default(true) | bool
+    - serversetup_node_exp_default.stat.exists | default(false)
+
+- name: Configure node_exporter listen address
+  ansible.builtin.lineinfile:
+    path: /etc/default/prometheus-node-exporter
+    regexp: "^#?ARGS="
+    line: 'ARGS="--web.listen-address={{ serversetup_monitoring.node_exporter_listen_address }}"'
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  notify: Restart prometheus-node-exporter
+  when: serversetup_monitoring.install_node_exporter | default(true) | bool
+
+- name: Ensure prometheus-node-exporter service is enabled and running
+  ansible.builtin.service:
+    name: prometheus-node-exporter
+    enabled: true
+    state: started
+  when:
+    - serversetup_monitoring.install_node_exporter | default(true) | bool
+    - serversetup_has_systemd | default(true) | bool
+
+- name: Ensure /etc/systemd/journald.conf.d directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when:
+    - serversetup_monitoring.journald_max_use is defined
+    - serversetup_monitoring.journald_max_use | length > 0
+
+- name: Deploy systemd-journald disk usage cap
+  ansible.builtin.template:
+    src: 10-serversetup-journald.conf.j2
+    dest: /etc/systemd/journald.conf.d/10-serversetup.conf
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  notify: Restart systemd-journald
+  when:
+    - serversetup_monitoring.journald_max_use is defined
+    - serversetup_monitoring.journald_max_use | length > 0
+
+- name: Install lightweight diagnostic CLI monitoring tools
+  ansible.builtin.apt:
+    name:
+      - htop
+      - iotop
+      - ncdu
+      - sysstat
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: serversetup_monitoring.install_cli_tools | default(false) | bool

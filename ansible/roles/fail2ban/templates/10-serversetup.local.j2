@@ -1,0 +1,13 @@
+# Managed by ServerSetup v{{ serversetup_version | default('0.2.0') }}
+# Uses systemd journald backend for compatibility with Debian 12/13 and Ubuntu 22.04/24.04.
+
+[DEFAULT]
+backend = systemd
+bantime = {{ serversetup_fail2ban.bantime }}
+findtime = {{ serversetup_fail2ban.findtime }}
+maxretry = {{ serversetup_fail2ban.maxretry }}
+ignoreip = {{ serversetup_fail2ban.ignore_ips | join(' ') }}
+
+[sshd]
+enabled = {{ 'true' if serversetup_fail2ban.enable_sshd_jail else 'false' }}
+port = {{ serversetup_fail2ban.ssh_port }}

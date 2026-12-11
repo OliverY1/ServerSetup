@@ -65,6 +65,7 @@ class SystemModule(ConfigModule):
     prompt_question = (
         "Would you like to configure basic system settings (hostname, timezone, updates)?"
     )
+    is_core = True
     short_description = (
         "Configure the server hostname, timezone, locale, and whether to refresh "
         "APT package indexes or upgrade installed packages."
@@ -76,7 +77,9 @@ class SystemModule(ConfigModule):
         "  • Timezone: Sets the system timezone using IANA names (e.g. UTC).\n"
         "  • Locale: Generates and configures the requested UTF-8 system locale.\n"
         "  • Package index: Refreshes APT metadata (apt-get update).\n"
-        "  • Package upgrade: Optionally applies available safe package upgrades."
+        "  • Package upgrade: Optionally applies available safe package upgrades.\n"
+        "  • Swap & sysctl: Optionally creates a swapfile and applies conservative "
+        "kernel/network hardening."
     )
 
     def is_enabled(self, config: ServerConfig) -> bool:
@@ -84,6 +87,62 @@ class SystemModule(ConfigModule):
 
     def disable(self, config: ServerConfig) -> None:
         config.system.enabled = False
+
+    def summary(
+        self,
+        config: ServerConfig,
+        *,
+        active_ssh_port: int | None = None,
+    ) -> str:
+        parts = []
+        if config.system.hostname:
+            parts.append(f"hostname={config.system.hostname}")
+        if config.system.timezone:
+            parts.append(f"timezone={config.system.timezone}")
+        if config.system.locale:
+            parts.append(f"locale={config.system.locale}")
+        parts.append(f"apt-update={'yes' if config.system.update_package_index else 'no'}")
+        parts.append(f"apt-upgrade={'yes' if config.system.upgrade_packages else 'no'}")
+        if config.system.configure_swap:
+            parts.append(f"swap={config.system.swap_size_mb}MiB")
+        if config.system.apply_sysctl_hardening:
+            parts.append("sysctl=hardened")
+        return ", ".join(parts)
+
+    def plan_items(
+        self,
+        config: ServerConfig,
+        *,
+        active_ssh_port: int | None = None,
+    ) -> list[tuple[str, str, str]]:
+        items: list[tuple[str, str, str]] = []
+        if config.system.hostname:
+            items.append((self.key, "Set hostname", config.system.hostname))
+        if config.system.timezone:
+            items.append((self.key, "Set timezone", config.system.timezone))
+        if config.system.locale:
+            items.append((self.key, "Configure locale", config.system.locale))
+        if config.system.update_package_index:
+            items.append((self.key, "Update APT cache", "apt-get update (idempotent)"))
+        if config.system.upgrade_packages:
+            items.append((self.key, "Upgrade packages", "apt-get safe upgrade"))
+        if config.system.configure_swap:
+            items.append(
+                (
+                    self.key,
+                    "Configure swapfile",
+                    f"/swapfile ({config.system.swap_size_mb} MiB, only if no swap active)",
+                )
+            )
+        if config.system.apply_sysctl_hardening:
+            items.append(
+                (
+                    self.key,
+                    "Apply sysctl hardening",
+                    "/etc/sysctl.d/99-serversetup.conf (conservative network/kernel baseline)",
+                )
+            )
+        return items
 
     def configure(
         self,
@@ -144,3 +203,32 @@ class SystemModule(ConfigModule):
             "Upgrade installed packages during setup? (may restart services)",
             default=config.system.upgrade_packages,
         )
+
+        if ui.ask_confirm(
+            "Configure optional swapfile or kernel sysctl hardening?",
+            default=(config.system.configure_swap or config.system.apply_sysctl_hardening),
+        ):
+            config.system.configure_swap = ui.ask_confirm(
+                "Create a swapfile if no swap is currently active? (useful for small VPS hosts)",
+                default=config.system.configure_swap,
+            )
+            if config.system.configure_swap:
+                size_str = ui.ask_text(
+                    "Swapfile size in MiB (256-32768):",
+                    default=str(config.system.swap_size_mb),
+                    validate=lambda v: (
+                        True
+                        if v.strip().isdigit() and 256 <= int(v.strip()) <= 32768
+                        else "Enter an integer between 256 and 32768 MiB."
+                    ),
+                ).strip()
+                config.system.swap_size_mb = int(size_str)
+
+            config.system.apply_sysctl_hardening = ui.ask_confirm(
+                "Apply conservative kernel/network sysctl hardening "
+                "(/etc/sysctl.d/99-serversetup.conf)?",
+                default=config.system.apply_sysctl_hardening,
+            )
+        else:
+            config.system.configure_swap = False
+            config.system.apply_sysctl_hardening = False

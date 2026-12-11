@@ -45,34 +45,6 @@
     - item.create_home | default(true) | bool
     - (item.ssh_authorized_keys | default([]) | length) > 0
 
-- name: Check existing authorized_keys before backup
-  ansible.builtin.stat:
-    path: "/home/{{ item.username }}/.ssh/authorized_keys"
-  register: serversetup_existing_auth_keys
-  check_mode: false
-  loop: "{{ serversetup_users }}"
-  loop_control:
-    label: "{{ item.username }}"
-  when:
-    - item.create_home | default(true) | bool
-    - (item.ssh_authorized_keys | default([]) | length) > 0
-
-- name: Back up existing authorized_keys before modification
-  ansible.builtin.copy:
-    src: "/home/{{ item.item.username }}/.ssh/authorized_keys"
-    dest: "{{ serversetup_backup_root }}/authorized_keys.{{ item.item.username }}.bak"
-    remote_src: true
-    force: false
-    owner: root
-    group: root
-    mode: "0600"
-  loop: "{{ serversetup_existing_auth_keys.results | default([]) }}"
-  loop_control:
-    label: "{{ item.item.username }}"
-  when:
-    - item.stat is defined
-    - item.stat.exists | default(false)
-
 - name: Append SSH public keys without overwriting existing authorized_keys
   ansible.builtin.lineinfile:
     path: "/home/{{ item.0.username }}/.ssh/authorized_keys"
@@ -81,6 +53,7 @@
     owner: "{{ item.0.username }}"
     group: "{{ item.0.username }}"
     mode: "0600"
+    backup: true
     state: present
   loop: "{{ serversetup_users | selectattr('overwrite_authorized_keys', 'equalto', false) | subelements('ssh_authorized_keys', skip_missing=True) }}"
   loop_control:

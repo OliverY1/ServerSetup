@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from typing import Any
+
 import pytest
 from rich.console import Console
 
 from serversetup.config import (
+    BackupsConfig,
     DockerConfig,
+    Fail2banConfig,
     FirewallConfig,
+    MonitoringConfig,
     ServerConfig,
     SSHConfig,
     SystemConfig,
@@ -106,6 +112,8 @@ def sample_config() -> ServerConfig:
             locale="en_US.UTF-8",
             update_package_index=True,
             upgrade_packages=False,
+            configure_swap=False,
+            apply_sysctl_hardening=True,
         ),
         ssh=SSHConfig(
             enabled=True,
@@ -122,6 +130,11 @@ def sample_config() -> ServerConfig:
             allow_http=True,
             allow_https=True,
             allowed_ports=[8080, "51820/udp"],
+        ),
+        fail2ban=Fail2banConfig(
+            enabled=True,
+            bantime="1h",
+            maxretry=5,
         ),
         docker=DockerConfig(
             enabled=True,
@@ -142,6 +155,19 @@ def sample_config() -> ServerConfig:
             automatic_security_updates=True,
             automatic_reboot=False,
         ),
+        monitoring=MonitoringConfig(
+            enabled=True,
+            install_node_exporter=True,
+            node_exporter_listen_address="127.0.0.1:9100",
+            journald_max_use="500M",
+        ),
+        backups=BackupsConfig(
+            enabled=True,
+            source_paths=["/etc", "/home"],
+            repository="/var/backups/restic",
+            password_file="/etc/serversetup/restic-password",
+            schedule="daily",
+        ),
     )
 
 
@@ -149,3 +175,38 @@ def sample_config() -> ServerConfig:
 def test_ui() -> TerminalUI:
     console = Console(record=True, no_color=True, width=100)
     return TerminalUI(no_color=True, console=console)
+
+
+class ScriptedUI(TerminalUI):
+    """Deterministic test double for TerminalUI prompts."""
+
+    def __init__(self, answers: list[Any]) -> None:
+        super().__init__(no_color=True)
+        self._answers: Iterator[Any] = iter(answers)
+
+    def _next(self) -> Any:
+        try:
+            return next(self._answers)
+        except StopIteration as exc:
+            raise AssertionError("ScriptedUI ran out of scripted answers.") from exc
+
+    def ask_select(self, message: str, choices: Any, *, default: Any = None) -> Any:
+        return self._next()
+
+    def ask_confirm(self, message: str, *, default: bool = True) -> bool:
+        return bool(self._next())
+
+    def ask_text(self, message: str, *, default: str = "", validate: Any = None) -> str:
+        val = str(self._next())
+        if validate is not None:
+            res = validate(val)
+            assert res is True, f"Scripted input '{val}' failed validation: {res}"
+        return val
+
+    def ask_checkbox(self, message: str, choices: Any) -> list[Any]:
+        return list(self._next())
+
+
+@pytest.fixture
+def make_scripted_ui() -> Callable[[list[Any]], ScriptedUI]:
+    return ScriptedUI

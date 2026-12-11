@@ -176,7 +176,10 @@ def build_parser() -> argparse.ArgumentParser:
         dest="only",
         action="append",
         metavar="MODULE",
-        help="Restrict plan to specific module(s): system, users, ssh, firewall, docker, updates.",
+        help=(
+            "Restrict plan to specific module(s): system, users, ssh, firewall, "
+            "fail2ban, docker, updates, monitoring, backups."
+        ),
     )
     p_plan.add_argument(
         "--check",
@@ -228,7 +231,10 @@ def build_parser() -> argparse.ArgumentParser:
         dest="only",
         action="append",
         metavar="MODULE",
-        help="Apply only selected module(s): system, users, ssh, firewall, docker, updates.",
+        help=(
+            "Apply only selected module(s): system, users, ssh, firewall, "
+            "fail2ban, docker, updates, monitoring, backups."
+        ),
     )
     p_apply.add_argument(
         "--offline",

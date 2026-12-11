@@ -56,6 +56,26 @@ jobs:
       - name: Run pytest suite with coverage
         run: pytest --cov=serversetup --cov-report=term-missing
 
+  ansible-lint:
+    name: Ansible Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ansible-lint
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[lint]"
+
+      - name: Run ansible-lint on playbook and roles
+        run: ansible-lint ansible/playbooks/site.yml
+
   package-wheel-check:
     name: Verify Non-Editable Wheel Install
     runs-on: ubuntu-latest
@@ -75,12 +95,12 @@ jobs:
           /tmp/wheel-venv/bin/pip install .
           cd /tmp
           /tmp/wheel-venv/bin/serversetup --no-color version
-          /tmp/wheel-venv/bin/serversetup --no-color export --profile minimal -o /tmp/out.yml
+          /tmp/wheel-venv/bin/serversetup --no-color export --profile hardened-server -o /tmp/out.yml
           /tmp/wheel-venv/bin/serversetup --no-color validate --config /tmp/out.yml
           /tmp/wheel-venv/bin/serversetup --no-color plan --config /tmp/out.yml
 
   container-integration:
-    name: Container Integration (${{ matrix.image }})
+    name: Container Integration & Idempotency (${{ matrix.image }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -93,7 +113,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run isolated container apply & idempotency check
+      - name: Run isolated container apply & strict changed=0 idempotency check
         run: |
           docker run --rm -v "${{ github.workspace }}:/src:ro" "${{ matrix.image }}" bash -euo pipefail -c '
             export DEBIAN_FRONTEND=noninteractive
@@ -109,6 +129,7 @@ jobs:
               timezone: UTC
               update_package_index: true
               upgrade_packages: false
+              apply_sysctl_hardening: true
             users:
               - username: ciadmin
                 sudo: true
@@ -122,15 +143,33 @@ jobs:
               permit_root_login: false
             firewall:
               enabled: false
+            fail2ban:
+              enabled: true
+              bantime: 1h
+              maxretry: 5
             docker:
               enabled: false
             updates:
               enabled: true
               automatic_security_updates: true
               automatic_reboot: false
+            monitoring:
+              enabled: true
+              install_node_exporter: true
+              node_exporter_listen_address: 127.0.0.1:9100
+              journald_max_use: 500M
+            backups:
+              enabled: true
+              source_paths:
+                - /etc
+              repository: /var/backups/restic
+              password_file: /etc/serversetup/restic-password
+              schedule: daily
             EOF
             /opt/ss-venv/bin/serversetup --no-color validate --config /tmp/ci-config.yml --strict
             /opt/ss-venv/bin/serversetup --no-color apply --config /tmp/ci-config.yml --check --offline
             /opt/ss-venv/bin/serversetup --no-color apply --config /tmp/ci-config.yml --yes --offline
-            /opt/ss-venv/bin/serversetup --no-color apply --config /tmp/ci-config.yml --yes --offline
+            RUN2_OUT=$(/opt/ss-venv/bin/serversetup --no-color apply --config /tmp/ci-config.yml --yes --offline)
+            echo "$RUN2_OUT"
+            echo "$RUN2_OUT" | grep -q "changed=0"
           '

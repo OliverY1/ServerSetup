@@ -16,7 +16,6 @@
   loop:
     - /etc/apt/apt.conf.d/20auto-upgrades
     - /etc/apt/apt.conf.d/50unattended-upgrades
-    - /etc/apt/apt.conf.d/51serversetup-unattended-upgrades
 
 - name: Back up existing unattended-upgrades configuration files
   ansible.builtin.copy:

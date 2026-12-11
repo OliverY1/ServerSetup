@@ -1,0 +1,6 @@
+---
+serversetup_monitoring:
+  install_node_exporter: true
+  node_exporter_listen_address: "127.0.0.1:9100"
+  journald_max_use: "500M"
+  install_cli_tools: false

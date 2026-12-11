@@ -1,0 +1,65 @@
+# ServerSetup Profile: Hardened Production Baseline
+# Enables sysctl hardening, SSH hardening (preserving password login until keys
+# are added), UFW firewall, Fail2ban brute-force protection, automatic security
+# updates, and loopback-only Prometheus node_exporter + journald disk cap.
+version: "1"
+
+system:
+  enabled: true
+  timezone: UTC
+  update_package_index: true
+  upgrade_packages: false
+  configure_swap: false
+  apply_sysctl_hardening: true
+
+ssh:
+  enabled: true
+  port: 22
+  pubkey_authentication: true
+  password_authentication: true
+  permit_root_login: false
+  max_auth_tries: 3
+  x11_forwarding: false
+
+firewall:
+  enabled: true
+  default_incoming: deny
+  default_outgoing: allow
+  allow_ssh: true
+  allow_http: false
+  allow_https: false
+  allowed_ports: []
+
+fail2ban:
+  enabled: true
+  bantime: 1h
+  findtime: 10m
+  maxretry: 5
+  ignore_ips:
+    - 127.0.0.1/8
+    - "::1"
+  enable_sshd_jail: true
+
+docker:
+  enabled: false
+
+users: []
+
+updates:
+  enabled: true
+  automatic_security_updates: true
+  update_package_lists_interval: 1
+  unattended_upgrade_interval: 1
+  autoclean_interval: 7
+  automatic_reboot: false
+  remove_unused_dependencies: true
+
+monitoring:
+  enabled: true
+  install_node_exporter: true
+  node_exporter_listen_address: 127.0.0.1:9100
+  journald_max_use: 500M
+  install_cli_tools: false
+
+backups:
+  enabled: false

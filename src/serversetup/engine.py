@@ -11,6 +11,7 @@ from serversetup.config import ServerConfig
 from serversetup.detector import SystemInfo
 from serversetup.exceptions import CompatibilityError, ExecutionError, PrivilegeError
 from serversetup.executor import AnsibleExecutor, ExecutionResult, validate_tags
+from serversetup.modules import get_default_modules
 from serversetup.terminal import TerminalUI
 from serversetup.validation import assert_safe_config
 
@@ -25,127 +26,13 @@ def build_plan(
 ) -> list[tuple[str, str, str]]:
     """Produce a static plan describing intended changes without modifying the host."""
     selected = set(validate_tags(only_modules)) if only_modules else None
-
-    def _included(mod_key: str) -> bool:
-        return selected is None or mod_key in selected
-
     items: list[tuple[str, str, str]] = []
 
-    if config.system.enabled and _included("system"):
-        if config.system.hostname:
-            items.append(("system", "Set hostname", config.system.hostname))
-        if config.system.timezone:
-            items.append(("system", "Set timezone", config.system.timezone))
-        if config.system.locale:
-            items.append(("system", "Configure locale", config.system.locale))
-        if config.system.update_package_index:
-            items.append(("system", "Update APT cache", "apt-get update (idempotent)"))
-        if config.system.upgrade_packages:
-            items.append(("system", "Upgrade packages", "apt-get safe upgrade"))
-
-    if config.users and _included("users"):
-        all_groups = sorted({grp for u in config.users for grp in u.groups})
-        if all_groups:
-            items.append(("users", "Ensure groups", ", ".join(all_groups)))
-        for user in config.users:
-            perms = "sudo" if user.sudo else "standard"
-            key_mode = (
-                "replace authorized_keys"
-                if user.overwrite_authorized_keys
-                else "append authorized_keys (preserve existing)"
-            )
-            detail = f"{user.username} ({perms}, shell={user.shell}"
-            if user.ssh_authorized_keys:
-                detail += f", {len(user.ssh_authorized_keys)} SSH key(s), {key_mode}"
-            detail += ")"
-            items.append(("users", "Ensure user account", detail))
-
-    if config.ssh.enabled and _included("ssh"):
-        items.append(
-            (
-                "ssh",
-                "Backup & deploy drop-in",
-                "/etc/ssh/sshd_config.d/10-serversetup.conf (validated with sshd -t)",
-            )
-        )
-        pubkey_flag = "yes" if config.ssh.pubkey_authentication else "no"
-        pw_flag = "yes" if config.ssh.password_authentication else "no"
-        items.append(
-            (
-                "ssh",
-                "Enforce SSH policy",
-                f"Port={config.ssh.port}, PubkeyAuth={pubkey_flag}, "
-                f"PasswordAuth={pw_flag}, "
-                f"PermitRootLogin={config.ssh.permit_root_login_value}",
-            )
-        )
-
-    if config.firewall.enabled and _included("firewall"):
-        ssh_port = config.effective_ssh_port(active_ssh_port)
-        rules = config.firewall.effective_rules(
-            ssh_port=ssh_port,
-            active_ssh_port=active_ssh_port,
-        )
-        rules_text = ", ".join(f"{r['port']}/{r['proto']}" for r in rules) or "none"
-        items.append(("firewall", "Install & backup UFW", "ufw package + /etc/ufw backups"))
-        items.append(
-            (
-                "firewall",
-                "Allow ports BEFORE enable",
-                rules_text,
-            )
-        )
-        items.append(
-            (
-                "firewall",
-                "Set default policies & enable",
-                f"incoming={config.firewall.default_incoming}, "
-                f"outgoing={config.firewall.default_outgoing}",
-            )
-        )
-
-    if config.docker.enabled and _included("docker"):
-        pkgs = "docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin"
-        if config.docker.install_compose_plugin:
-            pkgs += ", docker-compose-plugin"
-        items.append(
-            (
-                "docker",
-                "Configure official Docker repo",
-                "Verify GPG key & configure deb822 repository",
-            )
-        )
-        items.append(("docker", "Install Docker Engine", pkgs))
-        if config.docker.enable_service:
-            items.append(
-                ("docker", "Enable Docker service", "systemd docker.service enabled & started")
-            )
-        if config.docker.docker_users:
-            items.append(
-                (
-                    "docker",
-                    "Add users to docker group",
-                    f"{', '.join(config.docker.docker_users)} (root-equivalent privilege)",
-                )
-            )
-
-    if (
-        config.updates.enabled
-        and config.updates.automatic_security_updates
-        and _included("updates")
-    ):
-        items.append(
-            ("updates", "Install unattended-upgrades", "unattended-upgrades, apt-listchanges")
-        )
-        items.append(
-            (
-                "updates",
-                "Configure security updates",
-                f"interval={config.updates.unattended_upgrade_interval}d, "
-                f"auto-reboot={'yes' if config.updates.automatic_reboot else 'no'}, "
-                f"autoremove={'yes' if config.updates.remove_unused_dependencies else 'no'}",
-            )
-        )
+    for mod in get_default_modules():
+        if selected is not None and mod.key not in selected:
+            continue
+        if mod.is_enabled(config):
+            items.extend(mod.plan_items(config, active_ssh_port=active_ssh_port))
 
     if not items:
         items.append(("none", "No actions planned", "No modules are enabled for this plan."))
