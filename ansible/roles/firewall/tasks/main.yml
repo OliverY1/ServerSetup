@@ -1,0 +1,179 @@
+---
+- name: Ensure UFW package is installed
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Check existing UFW rule files for backup
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: serversetup_ufw_files
+  check_mode: false
+  loop:
+    - /etc/ufw/user.rules
+    - /etc/ufw/user6.rules
+    - /etc/default/ufw
+
+- name: Back up existing UFW configuration files
+  ansible.builtin.copy:
+    src: "{{ item.item }}"
+    dest: "{{ serversetup_backup_root }}/{{ item.item | basename }}.bak"
+    remote_src: true
+    force: false
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ serversetup_ufw_files.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.exists | default(false)
+
+- name: Inspect current UFW status
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - status
+      - verbose
+  register: serversetup_ufw_status_before
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Inspect existing UFW added rules
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - show
+      - added
+  register: serversetup_ufw_added_before
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Ensure configured SSH port is allowed BEFORE enabling UFW
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - allow
+      - "{{ serversetup_firewall.ssh_port }}/tcp"
+      - comment
+      - "ServerSetup SSH"
+  register: serversetup_ufw_ssh_rule
+  changed_when: >-
+    'Rule added' in (serversetup_ufw_ssh_rule.stdout | default(''))
+    or 'Rule updated' in (serversetup_ufw_ssh_rule.stdout | default(''))
+  when:
+    - serversetup_firewall.allow_ssh | default(true) | bool
+    - not ansible_check_mode
+
+- name: Ensure active SSH session port remains allowed if different from target SSH port
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - allow
+      - "{{ serversetup_firewall.active_ssh_port }}/tcp"
+      - comment
+      - "ServerSetup Active SSH Session"
+  register: serversetup_ufw_active_ssh_rule
+  changed_when: >-
+    'Rule added' in (serversetup_ufw_active_ssh_rule.stdout | default(''))
+    or 'Rule updated' in (serversetup_ufw_active_ssh_rule.stdout | default(''))
+  when:
+    - serversetup_firewall.allow_ssh | default(true) | bool
+    - serversetup_firewall.active_ssh_port is defined
+    - (serversetup_firewall.active_ssh_port | int) != (serversetup_firewall.ssh_port | int)
+    - not ansible_check_mode
+
+- name: Apply configured UFW allow rules
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - allow
+      - "{{ item.port }}/{{ item.proto }}"
+      - comment
+      - "{{ item.comment | default('ServerSetup') }}"
+  register: serversetup_ufw_rules_result
+  changed_when: >-
+    'Rule added' in (serversetup_ufw_rules_result.stdout | default(''))
+    or 'Rule updated' in (serversetup_ufw_rules_result.stdout | default(''))
+  loop: "{{ serversetup_firewall.rules | default([]) }}"
+  loop_control:
+    label: "{{ item.port }}/{{ item.proto }}"
+  when: not ansible_check_mode
+
+- name: Verify SSH rule is present in UFW before enabling firewall
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - show
+      - added
+  register: serversetup_ufw_added_verify
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Assert SSH connectivity rule is present before activating UFW
+  ansible.builtin.assert:
+    that:
+      - >-
+        (serversetup_firewall.ssh_port | string) in (serversetup_ufw_added_verify.stdout | default(''))
+        or ('OpenSSH' in (serversetup_ufw_added_verify.stdout | default('')))
+    fail_msg: >-
+      Refusing to enable UFW: SSH port {{ serversetup_firewall.ssh_port }}/tcp was not
+      verified in the added UFW ruleset.
+    success_msg: "Verified SSH port {{ serversetup_firewall.ssh_port }}/tcp is allowed in UFW."
+  when:
+    - serversetup_firewall.allow_ssh | default(true) | bool
+    - not ansible_check_mode
+
+- name: Set UFW default outgoing policy
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - default
+      - "{{ serversetup_firewall.default_outgoing }}"
+      - outgoing
+  when:
+    - not ansible_check_mode
+    - "(serversetup_firewall.default_outgoing ~ ' (outgoing)') not in (serversetup_ufw_status_before.stdout | default(''))"
+  changed_when: true
+
+- name: Set UFW default incoming policy
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - default
+      - "{{ serversetup_firewall.default_incoming }}"
+      - incoming
+  when:
+    - not ansible_check_mode
+    - "(serversetup_firewall.default_incoming ~ ' (incoming)') not in (serversetup_ufw_status_before.stdout | default(''))"
+  changed_when: true
+
+- name: Enable UFW firewall
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - --force
+      - enable
+  when:
+    - not ansible_check_mode
+    - "'Status: active' not in (serversetup_ufw_status_before.stdout | default(''))"
+  changed_when: true
+
+- name: Gather final UFW status and rules
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - status
+      - verbose
+  register: serversetup_ufw_status_after
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Display current UFW firewall rules
+  ansible.builtin.debug:
+    msg: "{{ serversetup_ufw_status_after.stdout_lines | default(['UFW status unavailable']) }}"

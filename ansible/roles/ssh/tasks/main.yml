@@ -1,0 +1,114 @@
+---
+- name: Ensure openssh-server is installed
+  ansible.builtin.apt:
+    name: openssh-server
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Search for existing SSH authorized_keys files on host
+  ansible.builtin.find:
+    paths:
+      - /root
+      - /home
+    patterns: authorized_keys
+    recurse: true
+    depth: 3
+    hidden: true
+    file_type: file
+    size: 1b
+  register: serversetup_host_auth_keys
+  check_mode: false
+
+- name: Assert verified SSH key access exists before disabling password authentication
+  ansible.builtin.assert:
+    that:
+      - >-
+        (serversetup_ssh.password_authentication | bool)
+        or (serversetup_ssh.allow_password_disable_without_key_check | default(false) | bool)
+        or (serversetup_host_auth_keys.matched | default(0) | int > 0)
+        or ((serversetup_users | default([]) | map(attribute='ssh_authorized_keys') | flatten | length) > 0)
+    fail_msg: >-
+      Refusing to disable SSH password authentication: no non-empty authorized_keys file
+      was detected on the host and no SSH public keys were configured in users.
+      Add an SSH public key first or explicitly set allow_password_disable_without_key_check=true.
+    success_msg: "SSH lockout safeguard passed."
+
+- name: Check if /etc/ssh/sshd_config exists
+  ansible.builtin.stat:
+    path: /etc/ssh/sshd_config
+  register: serversetup_sshd_main_cfg
+  check_mode: false
+
+- name: Back up original /etc/ssh/sshd_config before modification
+  ansible.builtin.copy:
+    src: /etc/ssh/sshd_config
+    dest: "{{ serversetup_backup_root }}/sshd_config.bak"
+    remote_src: true
+    force: false
+    owner: root
+    group: root
+    mode: "0600"
+  when: serversetup_sshd_main_cfg.stat.exists
+
+- name: Ensure /etc/ssh/sshd_config.d directory exists
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure /run/sshd privilege separation directory exists
+  ansible.builtin.file:
+    path: /run/sshd
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure /etc/ssh/sshd_config includes /etc/ssh/sshd_config.d/*.conf
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    line: "Include /etc/ssh/sshd_config.d/*.conf"
+    insertbefore: BOF
+    state: present
+    backup: true
+  when: serversetup_sshd_main_cfg.stat.exists
+
+- name: Check for existing SSH host keys
+  ansible.builtin.find:
+    paths: /etc/ssh
+    patterns: "ssh_host_*_key"
+    file_type: file
+  register: serversetup_ssh_host_keys
+  check_mode: false
+
+- name: Generate missing SSH host keys if absent
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/ssh-keygen
+      - -A
+  when: (serversetup_ssh_host_keys.matched | default(0) | int) == 0
+  changed_when: true
+
+- name: Deploy ServerSetup SSH hardening drop-in configuration
+  ansible.builtin.template:
+    src: 10-serversetup.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-serversetup.conf
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+    validate: "/usr/sbin/sshd -t -f %s"
+  notify:
+    - Validate full sshd configuration
+    - Restart ssh service
+
+- name: Validate complete OpenSSH daemon configuration
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/sshd
+      - -t
+  changed_when: false
+  when: not ansible_check_mode

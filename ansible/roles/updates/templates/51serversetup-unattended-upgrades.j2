@@ -1,0 +1,19 @@
+// Managed by ServerSetup v{{ serversetup_version | default('0.1.0') }}
+// Configures automatic security updates while avoiding unexpected reboots by default.
+
+Unattended-Upgrade::Origins-Pattern {
+{% if ansible_facts['distribution'] == 'Debian' %}
+        "origin=Debian,codename=${distro_codename},label=Debian";
+        "origin=Debian,codename=${distro_codename},label=Debian-Security";
+        "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+{% else %}
+        "origin=Ubuntu,archive=${distro_codename}-security,label=Ubuntu";
+        "origin=UbuntuESMApps,archive=${distro_codename}-apps-security,label=UbuntuESMApps";
+        "origin=UbuntuESM,archive=${distro_codename}-infra-security,label=UbuntuESM";
+{% endif %}
+};
+
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "{{ 'true' if serversetup_updates.remove_unused_dependencies else 'false' }}";
+Unattended-Upgrade::Remove-Unused-Dependencies "{{ 'true' if serversetup_updates.remove_unused_dependencies else 'false' }}";
+Unattended-Upgrade::Automatic-Reboot "{{ 'true' if serversetup_updates.automatic_reboot else 'false' }}";
+Unattended-Upgrade::SyslogEnable "true";

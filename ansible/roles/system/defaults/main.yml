@@ -1,0 +1,7 @@
+---
+serversetup_system:
+  hostname: ""
+  timezone: ""
+  locale: ""
+  update_package_index: true
+  upgrade_packages: false

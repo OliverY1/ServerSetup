@@ -1,0 +1,123 @@
+---
+- name: Configure system hostname
+  ansible.builtin.hostname:
+    name: "{{ serversetup_system.hostname }}"
+  when:
+    - serversetup_system.hostname is defined
+    - serversetup_system.hostname | length > 0
+
+- name: Verify requested timezone exists in zoneinfo
+  ansible.builtin.stat:
+    path: "/usr/share/zoneinfo/{{ serversetup_system.timezone }}"
+  register: serversetup_tz_file
+  check_mode: false
+  when:
+    - serversetup_system.timezone is defined
+    - serversetup_system.timezone | length > 0
+
+- name: Assert requested timezone is valid on this host
+  ansible.builtin.assert:
+    that:
+      - serversetup_tz_file.stat.exists
+    fail_msg: "Timezone '/usr/share/zoneinfo/{{ serversetup_system.timezone }}' not found."
+  when:
+    - serversetup_system.timezone is defined
+    - serversetup_system.timezone | length > 0
+
+- name: Configure /etc/localtime symlink for timezone
+  ansible.builtin.file:
+    src: "/usr/share/zoneinfo/{{ serversetup_system.timezone }}"
+    dest: /etc/localtime
+    state: link
+    force: true
+  when:
+    - serversetup_system.timezone is defined
+    - serversetup_system.timezone | length > 0
+
+- name: Write /etc/timezone
+  ansible.builtin.copy:
+    content: "{{ serversetup_system.timezone }}\n"
+    dest: /etc/timezone
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  when:
+    - serversetup_system.timezone is defined
+    - serversetup_system.timezone | length > 0
+
+- name: Update APT package index
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  when: serversetup_system.update_package_index | default(true) | bool
+
+- name: Ensure locales package is installed when locale is configured
+  ansible.builtin.apt:
+    name: locales
+    state: present
+  when:
+    - serversetup_system.locale is defined
+    - serversetup_system.locale | length > 0
+
+- name: Enable requested locale in /etc/locale.gen
+  ansible.builtin.lineinfile:
+    path: /etc/locale.gen
+    regexp: "^#?\\s*{{ serversetup_system.locale | regex_escape }}\\s+UTF-8"
+    line: "{{ serversetup_system.locale }} UTF-8"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  register: serversetup_locale_gen_entry
+  when:
+    - serversetup_system.locale is defined
+    - serversetup_system.locale | length > 0
+    - "'UTF-8' in serversetup_system.locale"
+
+- name: Check currently generated locales
+  ansible.builtin.command:
+    argv:
+      - locale
+      - -a
+  register: serversetup_locales_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - serversetup_system.locale is defined
+    - serversetup_system.locale | length > 0
+
+- name: Generate configured locale
+  ansible.builtin.command:
+    argv:
+      - locale-gen
+      - "{{ serversetup_system.locale }}"
+  when:
+    - serversetup_system.locale is defined
+    - serversetup_system.locale | length > 0
+    - >-
+      serversetup_locale_gen_entry is changed
+      or (serversetup_system.locale | lower | replace('-', ''))
+         not in ((serversetup_locales_installed.stdout | default('')) | lower | replace('-', ''))
+  changed_when: true
+
+- name: Set default system locale in /etc/default/locale
+  ansible.builtin.lineinfile:
+    path: /etc/default/locale
+    regexp: "^LANG="
+    line: "LANG={{ serversetup_system.locale }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  when:
+    - serversetup_system.locale is defined
+    - serversetup_system.locale | length > 0
+
+- name: Upgrade installed packages (safe upgrade)
+  ansible.builtin.apt:
+    upgrade: safe
+  when: serversetup_system.upgrade_packages | default(false) | bool

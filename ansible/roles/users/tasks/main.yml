@@ -1,0 +1,104 @@
+---
+- name: Ensure requested custom Linux groups exist
+  ansible.builtin.group:
+    name: "{{ item }}"
+    state: present
+  loop: "{{ serversetup_groups | default([]) }}"
+
+- name: Ensure sudo package is installed when sudo users are configured
+  ansible.builtin.apt:
+    name: sudo
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: (serversetup_users | selectattr('sudo', 'equalto', true) | list | length) > 0
+
+- name: Ensure sudo group exists when sudo users are configured
+  ansible.builtin.group:
+    name: sudo
+    state: present
+  when: (serversetup_users | selectattr('sudo', 'equalto', true) | list | length) > 0
+
+- name: Create or update configured Linux user accounts (preserving existing groups)
+  ansible.builtin.user:
+    name: "{{ item.username }}"
+    shell: "{{ item.shell | default('/bin/bash') }}"
+    create_home: "{{ item.create_home | default(true) | bool }}"
+    groups: "{{ ((['sudo'] if (item.sudo | default(false) | bool) else []) + (item.groups | default([]))) | unique }}"
+    append: true
+    state: present
+  loop: "{{ serversetup_users }}"
+  loop_control:
+    label: "{{ item.username }}"
+
+- name: Ensure ~/.ssh directory exists with secure permissions
+  ansible.builtin.file:
+    path: "/home/{{ item.username }}/.ssh"
+    state: directory
+    owner: "{{ item.username }}"
+    group: "{{ item.username }}"
+    mode: "0700"
+  loop: "{{ serversetup_users }}"
+  loop_control:
+    label: "{{ item.username }}"
+  when:
+    - item.create_home | default(true) | bool
+    - (item.ssh_authorized_keys | default([]) | length) > 0
+
+- name: Check existing authorized_keys before backup
+  ansible.builtin.stat:
+    path: "/home/{{ item.username }}/.ssh/authorized_keys"
+  register: serversetup_existing_auth_keys
+  check_mode: false
+  loop: "{{ serversetup_users }}"
+  loop_control:
+    label: "{{ item.username }}"
+  when:
+    - item.create_home | default(true) | bool
+    - (item.ssh_authorized_keys | default([]) | length) > 0
+
+- name: Back up existing authorized_keys before modification
+  ansible.builtin.copy:
+    src: "/home/{{ item.item.username }}/.ssh/authorized_keys"
+    dest: "{{ serversetup_backup_root }}/authorized_keys.{{ item.item.username }}.bak"
+    remote_src: true
+    force: false
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ serversetup_existing_auth_keys.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.username }}"
+  when:
+    - item.stat is defined
+    - item.stat.exists | default(false)
+
+- name: Append SSH public keys without overwriting existing authorized_keys
+  ansible.builtin.lineinfile:
+    path: "/home/{{ item.0.username }}/.ssh/authorized_keys"
+    line: "{{ item.1 }}"
+    create: true
+    owner: "{{ item.0.username }}"
+    group: "{{ item.0.username }}"
+    mode: "0600"
+    state: present
+  loop: "{{ serversetup_users | selectattr('overwrite_authorized_keys', 'equalto', false) | subelements('ssh_authorized_keys', skip_missing=True) }}"
+  loop_control:
+    label: "{{ item.0.username }}"
+  when: item.0.create_home | default(true) | bool
+
+- name: Replace authorized_keys when explicitly authorized by user
+  ansible.builtin.copy:
+    content: "{{ (item.ssh_authorized_keys | join('\n')) ~ '\n' }}"
+    dest: "/home/{{ item.username }}/.ssh/authorized_keys"
+    owner: "{{ item.username }}"
+    group: "{{ item.username }}"
+    mode: "0600"
+    backup: true
+  loop: "{{ serversetup_users }}"
+  loop_control:
+    label: "{{ item.username }}"
+  when:
+    - item.create_home | default(true) | bool
+    - item.overwrite_authorized_keys | default(false) | bool
+    - (item.ssh_authorized_keys | default([]) | length) > 0

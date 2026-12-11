@@ -1,0 +1,44 @@
+# ServerSetup Profile: Web Server Baseline
+# Configures system baseline, SSH hardening, UFW firewall allowing SSH/HTTP/HTTPS,
+# and automatic security updates without automatic reboots.
+version: "1"
+
+system:
+  enabled: true
+  timezone: UTC
+  update_package_index: true
+  upgrade_packages: false
+
+ssh:
+  enabled: true
+  port: 22
+  pubkey_authentication: true
+  password_authentication: true
+  permit_root_login: false
+  max_auth_tries: 3
+  x11_forwarding: false
+
+firewall:
+  enabled: true
+  default_incoming: deny
+  default_outgoing: allow
+  allow_ssh: true
+  allow_http: true
+  allow_https: true
+  allowed_ports:
+    - 80
+    - 443
+
+docker:
+  enabled: false
+
+users: []
+
+updates:
+  enabled: true
+  automatic_security_updates: true
+  update_package_lists_interval: 1
+  unattended_upgrade_interval: 1
+  autoclean_interval: 7
+  automatic_reboot: false
+  remove_unused_dependencies: true

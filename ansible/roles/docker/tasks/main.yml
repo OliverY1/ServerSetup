@@ -1,0 +1,114 @@
+---
+- name: Determine Debian/Ubuntu architecture label for Docker APT repository
+  ansible.builtin.set_fact:
+    serversetup_docker_arch: >-
+      {{ serversetup_docker_arch_map.get(ansible_facts['architecture'], ansible_facts['architecture']) }}
+    serversetup_docker_distro: "{{ ansible_facts['distribution'] | lower }}"
+
+- name: Install prerequisite packages for Docker APT repository
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - gnupg
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure /etc/apt/keyrings directory exists
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download official Docker GPG signing key
+  ansible.builtin.get_url:
+    url: "https://download.docker.com/linux/{{ serversetup_docker_distro }}/gpg"
+    dest: /etc/apt/keyrings/docker.asc
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+
+- name: Configure official Docker APT repository (deb822)
+  ansible.builtin.deb822_repository:
+    name: docker
+    types:
+      - deb
+    uris:
+      - "https://download.docker.com/linux/{{ serversetup_docker_distro }}"
+    suites:
+      - "{{ ansible_facts['distribution_release'] }}"
+    components:
+      - stable
+    architectures:
+      - "{{ serversetup_docker_arch }}"
+    signed_by: /etc/apt/keyrings/docker.asc
+    state: present
+
+- name: Install Docker Engine packages
+  ansible.builtin.apt:
+    name: >-
+      {{
+        ['docker-ce', 'docker-ce-cli', 'containerd.io', 'docker-buildx-plugin']
+        + (['docker-compose-plugin'] if (serversetup_docker.install_compose_plugin | default(true) | bool) else [])
+      }}
+    state: present
+    update_cache: true
+
+- name: Enable and start Docker service
+  ansible.builtin.service:
+    name: docker
+    enabled: "{{ serversetup_docker.enable_service | default(true) | bool }}"
+    state: "{{ 'started' if (serversetup_docker.enable_service | default(true) | bool) else 'stopped' }}"
+  when: serversetup_has_systemd | default(true) | bool
+
+- name: Ensure docker group exists
+  ansible.builtin.group:
+    name: docker
+    state: present
+
+- name: Check that requested docker_users exist before modifying group membership
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ item }}"
+  loop: "{{ serversetup_docker.docker_users | default([]) }}"
+  when: (serversetup_docker.docker_users | default([]) | length) > 0
+
+- name: Add trusted administrative users to docker group (root-equivalent access)
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups:
+      - docker
+    append: true
+  loop: "{{ serversetup_docker.docker_users | default([]) }}"
+  when: (serversetup_docker.docker_users | default([]) | length) > 0
+
+- name: Verify Docker Engine installation
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/docker
+      - --version
+  register: serversetup_docker_version
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Verify Docker Compose plugin installation
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/docker
+      - compose
+      - version
+  register: serversetup_docker_compose_version
+  changed_when: false
+  when:
+    - serversetup_docker.install_compose_plugin | default(true) | bool
+    - not ansible_check_mode
+
+- name: Report installed Docker versions
+  ansible.builtin.debug:
+    msg:
+      - "Docker Engine: {{ serversetup_docker_version.stdout | default('check mode') }}"
+      - "Docker Compose: {{ serversetup_docker_compose_version.stdout | default('not installed or check mode') }}"

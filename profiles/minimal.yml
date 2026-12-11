@@ -1,0 +1,43 @@
+# ServerSetup Profile: Minimal Baseline Server
+# Configures basic system updates, SSH hardening (preserving password login
+# until SSH keys are configured), UFW firewall allowing SSH, and automatic
+# security updates without automatic reboots.
+version: "1"
+
+system:
+  enabled: true
+  timezone: UTC
+  update_package_index: true
+  upgrade_packages: false
+
+ssh:
+  enabled: true
+  port: 22
+  pubkey_authentication: true
+  password_authentication: true
+  permit_root_login: false
+  max_auth_tries: 3
+  x11_forwarding: false
+
+firewall:
+  enabled: true
+  default_incoming: deny
+  default_outgoing: allow
+  allow_ssh: true
+  allow_http: false
+  allow_https: false
+  allowed_ports: []
+
+docker:
+  enabled: false
+
+users: []
+
+updates:
+  enabled: true
+  automatic_security_updates: true
+  update_package_lists_interval: 1
+  unattended_upgrade_interval: 1
+  autoclean_interval: 7
+  automatic_reboot: false
+  remove_unused_dependencies: true

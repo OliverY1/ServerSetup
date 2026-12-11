@@ -1,0 +1,8 @@
+---
+serversetup_updates:
+  automatic_security_updates: true
+  update_package_lists_interval: 1
+  unattended_upgrade_interval: 1
+  autoclean_interval: 7
+  automatic_reboot: false
+  remove_unused_dependencies: true

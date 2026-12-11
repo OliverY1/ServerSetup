@@ -1,0 +1,9 @@
+---
+serversetup_ssh:
+  port: 22
+  pubkey_authentication: true
+  password_authentication: true
+  permit_root_login: "no"
+  max_auth_tries: 3
+  x11_forwarding: false
+  allow_password_disable_without_key_check: false

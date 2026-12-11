@@ -1,0 +1,13 @@
+# Managed by ServerSetup v{{ serversetup_version | default('0.1.0') }}
+# Do not edit manually if managed by ServerSetup.
+# Placed at 10-serversetup.conf so OpenSSH first-match-wins semantics apply
+# ahead of default cloud-init drop-ins while preserving /etc/ssh/sshd_config.
+
+Port {{ serversetup_ssh.port }}
+PubkeyAuthentication {{ 'yes' if serversetup_ssh.pubkey_authentication else 'no' }}
+PasswordAuthentication {{ 'yes' if serversetup_ssh.password_authentication else 'no' }}
+KbdInteractiveAuthentication {{ 'yes' if serversetup_ssh.password_authentication else 'no' }}
+PermitRootLogin {{ serversetup_ssh.permit_root_login }}
+MaxAuthTries {{ serversetup_ssh.max_auth_tries }}
+X11Forwarding {{ 'yes' if serversetup_ssh.x11_forwarding else 'no' }}
+PermitEmptyPasswords no

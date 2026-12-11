@@ -1,0 +1,11 @@
+---
+serversetup_firewall:
+  default_incoming: deny
+  default_outgoing: allow
+  allow_ssh: true
+  ssh_port: 22
+  active_ssh_port: 22
+  rules:
+    - port: "22"
+      proto: tcp
+      comment: ServerSetup SSH

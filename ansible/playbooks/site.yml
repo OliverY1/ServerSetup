@@ -1,0 +1,97 @@
+---
+- name: ServerSetup — Configure Linux Server
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    serversetup_backup_root: /var/backups/serversetup
+    serversetup_system_enabled: false
+    serversetup_users_enabled: false
+    serversetup_ssh_enabled: false
+    serversetup_firewall_enabled: false
+    serversetup_docker_enabled: false
+    serversetup_updates_enabled: false
+
+  pre_tasks:
+    - name: Verify supported operating system (Debian 12/13 or Ubuntu 22.04/24.04)
+      ansible.builtin.assert:
+        that:
+          - >
+            (ansible_facts['distribution'] == 'Debian'
+             and ansible_facts['distribution_major_version'] in ['12', '13'])
+            or
+            (ansible_facts['distribution'] == 'Ubuntu'
+             and ansible_facts['distribution_version'] in ['22.04', '24.04'])
+        fail_msg: >-
+          Unsupported operating system: {{ ansible_facts['distribution'] }}
+          {{ ansible_facts['distribution_version'] }}.
+          ServerSetup v0.1.0 supports Debian 12, Debian 13, Ubuntu 22.04 LTS, and Ubuntu 24.04 LTS.
+        success_msg: >-
+          Verified supported OS: {{ ansible_facts['distribution'] }}
+          {{ ansible_facts['distribution_version'] }}
+      tags:
+        - always
+
+    - name: Verify root privileges
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['user_uid'] == 0
+        fail_msg: "ServerSetup playbook must be executed with root privileges (uid 0)."
+        success_msg: "Running with root privileges."
+      tags:
+        - always
+
+    - name: Check whether systemd is active as PID 1
+      ansible.builtin.stat:
+        path: /run/systemd/system
+      register: serversetup_systemd_dir
+      check_mode: false
+      tags:
+        - always
+
+    - name: Set systemd availability fact
+      ansible.builtin.set_fact:
+        serversetup_has_systemd: "{{ serversetup_systemd_dir.stat.exists | bool }}"
+      tags:
+        - always
+
+    - name: Ensure ServerSetup backup root directory exists
+      ansible.builtin.file:
+        path: "{{ serversetup_backup_root }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      tags:
+        - always
+
+  roles:
+    - role: system
+      when: serversetup_system_enabled | bool
+      tags:
+        - system
+
+    - role: users
+      when: serversetup_users_enabled | bool
+      tags:
+        - users
+
+    - role: ssh
+      when: serversetup_ssh_enabled | bool
+      tags:
+        - ssh
+
+    - role: firewall
+      when: serversetup_firewall_enabled | bool
+      tags:
+        - firewall
+
+    - role: docker
+      when: serversetup_docker_enabled | bool
+      tags:
+        - docker
+
+    - role: updates
+      when: serversetup_updates_enabled | bool
+      tags:
+        - updates

@@ -1,0 +1,42 @@
+# Example: Public Web Server with HTTPS and Custom Application Port
+# Replace the placeholder SSH public key before applying.
+version: "1"
+
+system:
+  enabled: true
+  hostname: web-01
+  timezone: UTC
+  update_package_index: true
+  upgrade_packages: false
+
+users:
+  - username: webadmin
+    sudo: true
+    ssh_authorized_keys:
+      - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl webadmin@example.com"
+
+ssh:
+  enabled: true
+  port: 22
+  pubkey_authentication: true
+  password_authentication: false
+  permit_root_login: false
+
+firewall:
+  enabled: true
+  default_incoming: deny
+  default_outgoing: allow
+  allow_ssh: true
+  allow_http: true
+  allow_https: true
+  allowed_ports:
+    - 80
+    - 443
+
+docker:
+  enabled: false
+
+updates:
+  enabled: true
+  automatic_security_updates: true
+  automatic_reboot: false

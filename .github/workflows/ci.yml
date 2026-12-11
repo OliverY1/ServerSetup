@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    name: Lint, Syntax & Unit Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install ServerSetup and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Ruff lint
+        run: ruff check src tests
+
+      - name: Ruff format check
+        run: ruff format --check src tests
+
+      - name: Python bytecode compilation check
+        run: python -m compileall -q src tests
+
+      - name: Ansible playbook syntax check
+        env:
+          ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
+        run: ansible-playbook --syntax-check ansible/playbooks/site.yml
+
+      - name: Validate built-in profiles and example configs
+        run: |
+          for cfg in profiles/*.yml examples/*.yml; do
+            serversetup --no-color validate --config "$cfg"
+          done
+
+      - name: Run pytest suite with coverage
+        run: pytest --cov=serversetup --cov-report=term-missing
+
+  package-wheel-check:
+    name: Verify Non-Editable Wheel Install
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build and install wheel in isolated venv
+        run: |
+          python -m venv /tmp/wheel-venv
+          /tmp/wheel-venv/bin/pip install --upgrade pip
+          /tmp/wheel-venv/bin/pip install .
+          cd /tmp
+          /tmp/wheel-venv/bin/serversetup --no-color version
+          /tmp/wheel-venv/bin/serversetup --no-color export --profile minimal -o /tmp/out.yml
+          /tmp/wheel-venv/bin/serversetup --no-color validate --config /tmp/out.yml
+          /tmp/wheel-venv/bin/serversetup --no-color plan --config /tmp/out.yml
+
+  container-integration:
+    name: Container Integration (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - debian:12-slim
+          - ubuntu:24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run isolated container apply & idempotency check
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/src:ro" "${{ matrix.image }}" bash -euo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq python3 python3-venv python3-pip python3-apt tzdata locales >/dev/null
+            python3 -m venv /opt/ss-venv
+            /opt/ss-venv/bin/pip install -q /src
+            /opt/ss-venv/bin/serversetup --no-color detect --offline
+            cat <<EOF > /tmp/ci-config.yml
+            version: "1"
+            system:
+              enabled: true
+              timezone: UTC
+              update_package_index: true
+              upgrade_packages: false
+            users:
+              - username: ciadmin
+                sudo: true
+                ssh_authorized_keys:
+                  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ci@example.com"
+            ssh:
+              enabled: true
+              port: 2222
+              pubkey_authentication: true
+              password_authentication: false
+              permit_root_login: false
+            firewall:
+              enabled: false
+            docker:
+              enabled: false
+            updates:
+              enabled: true
+              automatic_security_updates: true
+              automatic_reboot: false
+            EOF
+            /opt/ss-venv/bin/serversetup --no-color validate --config /tmp/ci-config.yml --strict
+            /opt/ss-venv/bin/serversetup --no-color apply --config /tmp/ci-config.yml --check --offline
+            /opt/ss-venv/bin/serversetup --no-color apply --config /tmp/ci-config.yml --yes --offline
+            /opt/ss-venv/bin/serversetup --no-color apply --config /tmp/ci-config.yml --yes --offline
+          '

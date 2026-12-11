@@ -1,0 +1,4 @@
+// Managed by ServerSetup v{{ serversetup_version | default('0.1.0') }}
+APT::Periodic::Update-Package-Lists "{{ serversetup_updates.update_package_lists_interval }}";
+APT::Periodic::Unattended-Upgrade "{{ serversetup_updates.unattended_upgrade_interval }}";
+APT::Periodic::AutocleanInterval "{{ serversetup_updates.autoclean_interval }}";
