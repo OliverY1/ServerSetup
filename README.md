@@ -2,9 +2,8 @@
 
 **Interactive terminal-based Linux server configuration tool powered by Ansible.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](https://www.python.org/)
-[![Version 0.2.1](https://img.shields.io/badge/Version-0.2.1-00afaf.svg)](CHANGELOG.md)
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)
+![Version 0.2.1](https://img.shields.io/badge/Version-0.2.1-00afaf.svg)
 
 ServerSetup makes configuring a fresh Debian or Ubuntu Linux server simple, repeatable, and safe. Launch `serversetup`, step through a concise 5-part core baseline plus an optional extras picker, review and save the validated YAML, and let Ansible apply the changes idempotently.
 
@@ -126,7 +125,7 @@ updates:
   automatic_security_updates: true
 ```
 
-See [examples/](examples/) and [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for the complete schema reference.
+See [examples/](examples/) and [profiles/](profiles/) for more configuration examples.
 
 ---
 
@@ -139,27 +138,10 @@ See [examples/](examples/) and [docs/CONFIGURATION.md](docs/CONFIGURATION.md) fo
 - **Check mode vs. static planning**: `serversetup plan` makes zero system calls. `serversetup apply --check` runs `ansible-playbook --check --diff` (best-effort simulation; does not guarantee zero side effects across all utilities).
 - **Rollback limitations**: Original config backups are stored in `/var/backups/serversetup` (`0700`), but restoring config files does not reverse installed packages, created users, or active service state.
 
-Read the full security details in [docs/SECURITY.md](docs/SECURITY.md).
-
 ---
 
 ## Roadmap
 
-- **v0.2.1 (Current)**: Streamlined 5-step core + extras wizard, self-describing module architecture, consolidated docs, and lean CI.
+- **v0.2.1 (Current)**: Streamlined 5-step core + extras wizard, self-describing module architecture, and lean CI.
 - **v0.3.0 (Planned)**: Remote SSH provisioning (`--target user@host --ssh-port 22 --ssh-key ~/.ssh/id_ed25519`) so fresh servers can be configured directly from a workstation.
 - **v1.0.0 (Planned)**: PyPI release (`pipx install serversetup`), signed release artifacts, and frozen `version: "1"` schema contract.
-
----
-
-## Documentation & Community
-
-- [Configuration Reference](docs/CONFIGURATION.md)
-- [Security Model & Precautions](docs/SECURITY.md)
-- [Changelog](CHANGELOG.md)
-- [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security Policy](SECURITY.md)
-
-## Third-Party Dependencies & License
-
-Built with `ansible-core` (GPL-3.0-or-later), `pydantic` (MIT), `PyYAML` (MIT), `questionary` (MIT), and `rich` (MIT).
-
-ServerSetup is released under the [MIT License](LICENSE). Copyright (c) 2026 ServerSetup Contributors.

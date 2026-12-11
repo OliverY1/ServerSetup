@@ -7,7 +7,6 @@ name = "serversetup"
 version = "0.2.1"
 description = "Interactive terminal-based Linux server configuration tool powered by Ansible"
 readme = "README.md"
-license = { text = "MIT" }
 requires-python = ">=3.11"
 authors = [
     { name = "ServerSetup Contributors" },
@@ -28,7 +27,6 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: System Administrators",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -62,9 +60,7 @@ serversetup = "serversetup.cli:main"
 [project.urls]
 Homepage = "https://github.com/OliverY1/ServerSetup"
 Repository = "https://github.com/OliverY1/ServerSetup"
-Documentation = "https://github.com/OliverY1/ServerSetup/tree/main/docs"
 Issues = "https://github.com/OliverY1/ServerSetup/issues"
-Changelog = "https://github.com/OliverY1/ServerSetup/blob/main/CHANGELOG.md"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/serversetup"]
@@ -79,14 +75,8 @@ include = [
     "/ansible",
     "/profiles",
     "/tests",
-    "/docs",
     "/examples",
-    "/LICENSE",
     "/README.md",
-    "/CHANGELOG.md",
-    "/CONTRIBUTING.md",
-    "/CODE_OF_CONDUCT.md",
-    "/SECURITY.md",
     "/pyproject.toml",
     "/requirements.txt",
 ]
